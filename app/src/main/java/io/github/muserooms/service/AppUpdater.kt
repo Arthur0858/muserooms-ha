@@ -101,7 +101,11 @@ object AppUpdater {
     }
 
     /** Whether this app can update itself: a release build that is the device owner. */
-    fun canUpdate(): Boolean = !BuildConfig.DEBUG && appContext?.let { isDeviceOwner(it) } == true
+    /** False when no update repository is configured (UPDATE_REPOSITORY blank): update checks are off. */
+    val updatesEnabled: Boolean get() = BuildConfig.UPDATE_REPOSITORY.isNotBlank()
+
+    /** Whether this app can update itself: a release build that is the device owner, with an update repository. */
+    fun canUpdate(): Boolean = updatesEnabled && !BuildConfig.DEBUG && appContext?.let { isDeviceOwner(it) } == true
 
     /**
      * Checks a few minutes after start and then every six hours; at the hour the owner set, once
@@ -111,6 +115,7 @@ object AppUpdater {
         if (loop != null) return
         // A debug build is signed with another key: a release could never replace it.
         if (BuildConfig.DEBUG) return
+        if (!updatesEnabled) return
         loop = scope.launch {
             delay(FIRST_CHECK_MS)
             var lastCheck = 0L
@@ -136,6 +141,7 @@ object AppUpdater {
 
     /** Reads the latest release; sets [available] when it is newer. Returns it, or null. */
     suspend fun check(): Release? {
+        if (!updatesEnabled) return null
         _working.value = true
         try {
             val release = parseRelease(get(RELEASES, 256 * 1024).toString(Charsets.UTF_8))

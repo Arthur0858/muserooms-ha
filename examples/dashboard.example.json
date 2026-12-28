@@ -66,5 +66,14 @@
     "soc"
   ],
   "group_climate_by_room": true,
-  "max_climate_rooms": 6
+  "max_climate_rooms": 6,
+  "clock_scale": 1.0,
+  "burn_in_shift": true,
+  "announce_on_finish": true,
+  "announce_states": [
+    "finished",
+    "complete",
+    "done"
+  ],
+  "quiet_hours": "23:00-06:00"
 }

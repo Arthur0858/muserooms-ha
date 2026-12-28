@@ -419,6 +419,7 @@ class MainActivity : Activity() {
         // The Muse mark always holds the top left, so on the left the clock starts after it.
         val inset = if (right) 0 else ScreenGeometry.MARK_ROOM + CLOCK_AFTER_MARK
         clockTextView.at(30 + inset, 16, 300, 70)
+        if (haClockScale != 1f) applyClockScale()
         dateInline = null
         placeDate(animate = false)
         // At the trailing side, measured from the far edge (470 and 600 at 960).
@@ -449,13 +450,13 @@ class MainActivity : Activity() {
             val lp = dateTextView.layoutParams as FrameLayout.LayoutParams
             if (!inline) {
                 lp.leftMargin = if (right) geo.designW - (34 + inset) - 300 else 34 + inset
-                lp.topMargin = 84; lp.width = 300; lp.height = DATE_H
+                lp.topMargin = 84 + Math.round(70 * (haClockScale - 1f)); lp.width = 300; lp.height = DATE_H
                 dateTextView.gravity = (if (right) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
             } else {
                 // On the time's baseline, its end on the widget card's inner edge.
                 val cm = clockTextView.paint.fontMetrics
                 val dm = dateTextView.paint.fontMetrics
-                val clockBase = 16 + (70 - (cm.descent - cm.ascent)) / 2f - cm.ascent
+                val clockBase = 16 + (Math.round(70 * haClockScale) - (cm.descent - cm.ascent)) / 2f - cm.ascent
                 // Not the fonts' baselines but a flat-bottomed digit's drawn bottom (round ones dip below the
                 // line), so the two sit on one line to the pixel, in any language.
                 val digits = "1"
@@ -1177,6 +1178,7 @@ new MutationObserver(sweep).observe(document,{childList:true,subtree:true});
     }
 
     override fun onDestroy() {
+        io.github.muserooms.ha.HaDashboardReload.unregister(haClockListener)
         haOverlay?.onDestroy()
         if (::ringCard.isInitialized) ringPulse(false)
         markPulse?.cancel()
@@ -1357,6 +1359,9 @@ new MutationObserver(sweep).observe(document,{childList:true,subtree:true});
         setContentView(rootFrame)
         // Local Home Assistant pill, status chip and control panel over the screen.
         haOverlay = io.github.muserooms.ha.HaOverlay(this)
+        // HA dashboard: standby clock scale and burn-in shift come from files/ha/dashboard.json.
+        io.github.muserooms.ha.HaDashboardReload.register(haClockListener)
+        applyHaClockSettings(force = true)
         updateClockText()
     }
 
@@ -3180,9 +3185,81 @@ new MutationObserver(sweep).observe(document,{childList:true,subtree:true});
         return out
     }
 
+    // ---- HA dashboard: standby clock scale + burn-in shift ----
+    private val haClockListener: () -> Unit = { runOnUiThread { applyHaClockSettings(force = true) } }
+    private var haClockStamp = Long.MIN_VALUE
+    private var haClockScale = 1f
+    private var haBurnInShift = true
+    private var haShiftStep = 0
+
+    private fun haDashboardStamp(): Long {
+        val f = io.github.muserooms.ha.HaDashboardConfig.file(this)
+        return if (f.isFile) f.lastModified() xor (f.length() shl 20) else -1L
+    }
+
+    /** Re-reads clock_scale / burn_in_shift when dashboard.json changed (or [force]) and applies them. */
+    private fun applyHaClockSettings(force: Boolean = false) {
+        if (!::clockTextView.isInitialized) return
+        val stamp = haDashboardStamp()
+        if (!force && stamp == haClockStamp) return
+        haClockStamp = stamp
+        val d = io.github.muserooms.ha.HaDashboardConfig.load(this)
+        val changed = d.clockScale != haClockScale || d.burnInShift != haBurnInShift
+        haClockScale = d.clockScale
+        haBurnInShift = d.burnInShift
+        if (changed || force) {
+            applyClockScale()
+            if (!haBurnInShift) {
+                clockTextView.animate().translationX(0f).setDuration(600).start()
+                dateTextView.animate().translationX(0f).setDuration(600).start()
+            }
+        }
+    }
+
+    /**
+     * Scales the standby clock by [haClockScale] around its leading top corner, and grows its box by
+     * the same factor so the larger digits are never clipped. The date under it moves down by the
+     * extra height; the date beside a widget stays on the (scaled) clock's baseline.
+     */
+    private fun applyClockScale() {
+        if (!::clockTextView.isInitialized) return
+        val s = haClockScale
+        clockTextView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 60f * s)
+        clockTextView.pivotX = if (chromeRight) clockTextView.width.toFloat().takeIf { it > 0f } ?: (300f * s) else 0f
+        clockTextView.pivotY = 0f
+        val lp = clockTextView.layoutParams as FrameLayout.LayoutParams
+        val w = Math.round(300 * s)
+        val h = Math.round(70 * s)
+        if (lp.width != w || lp.height != h) {
+            if (chromeRight) lp.leftMargin += lp.width - w
+            lp.width = w
+            lp.height = h
+            clockTextView.layoutParams = lp
+        }
+        if (!::dateTextView.isInitialized) return
+        val dlp = dateTextView.layoutParams as FrameLayout.LayoutParams
+        if (dateInline != true) {
+            val top = 84 + Math.round(70 * (s - 1f))
+            if (dlp.topMargin != top) { dlp.topMargin = top; dateTextView.layoutParams = dlp }
+        } else {
+            dateInline = null
+            placeDate(animate = false)
+        }
+    }
+
+    /** Extra downward shift of the burn-in cycle, in design px, within -6..+6 when enabled. */
+    private fun haClockShift(): Pair<Float, Float> {
+        if (!haBurnInShift) return 0f to 0f
+        val cycle = listOf(0f to 0f, 6f to -4f, -6f to 4f, 4f to 6f, -4f to -6f, 6f to 3f, -3f to -6f)
+        val v = cycle[haShiftStep % cycle.size]
+        haShiftStep++
+        return v
+    }
+
     /** Nudges the clock and buttons by a few pixels each minute so nothing burns in. */
     private fun driftChrome() {
         if (System.currentTimeMillis() / 1000 % 60 != 0L) return
+        applyHaClockSettings()
         val shifts = listOf(0f to 0f, 3f to -2f, -2f to 3f, 2f to 2f, -3f to -3f)
         chromeDrift = (chromeDrift + 1) % shifts.size
         val (x, y) = shifts[chromeDrift]
@@ -3190,8 +3267,9 @@ new MutationObserver(sweep).observe(document,{childList:true,subtree:true});
         standbyContainer.animate().translationX(x).setDuration(2000).setStartDelay(0L).start()
         // The notices sit outside the standby layout, over the widget column: they move with it.
         if (::noticeLayer.isInitialized) noticeLayer.animate().translationX(x).setDuration(2000).setStartDelay(0L).start()
-        dateTextView.animate().translationY(y).setDuration(2000).start()
-        clockTextView.animate().translationY(y).setDuration(2000).start()
+        val (hx, hy) = haClockShift()
+        dateTextView.animate().translationY(y + hy).translationX(hx).setDuration(2000).start()
+        clockTextView.animate().translationY(y + hy).translationX(hx).setDuration(2000).start()
     }
 
     /** Fades [this] in or out once per change of target, like a polished product would. */
@@ -3802,6 +3880,9 @@ new MutationObserver(sweep).observe(document,{childList:true,subtree:true});
             if (!f.isFile) return getString(R.string.ha_dashboard_missing)
             val d = io.github.muserooms.ha.HaDashboardConfig.load(f)
             return getString(R.string.ha_dashboard_summary, d.buttons.size, d.appliances.size)
+        }
+        haDashRow.option(getString(R.string.ha_picker_action)) {
+            io.github.muserooms.ha.HaSettingsDialogs.pickButtons(this@MainActivity) { haDashStatus.text = haDashSummary() }
         }
         haDashRow.option(getString(R.string.ha_action_reload)) {
             io.github.muserooms.ha.HaDashboardReload.request()

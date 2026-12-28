@@ -33,11 +33,27 @@ data class HaDashboardConfig(
     val excludeSensors: List<String> = DEFAULT_EXCLUDE_SENSORS,
     val groupClimateByRoom: Boolean = true,
     val maxClimateRooms: Int = 6,
+    /** Standby clock size multiplier, [MIN_CLOCK_SCALE]..[MAX_CLOCK_SCALE]. */
+    val clockScale: Float = 1.0f,
+    /** Gentle periodic pixel shift of the standby clock and HA strip against burn-in. */
+    val burnInShift: Boolean = true,
+    /** Speak when a configured appliance finishes. */
+    val announceOnFinish: Boolean = true,
+    /** Lowercase raw states that count as "finished". */
+    val announceStates: Set<String> = DEFAULT_ANNOUNCE_STATES,
+    /** Optional "HH:MM-HH:MM" (may wrap past midnight) during which finish announcements stay silent. */
+    val quietHours: String = "",
 ) {
+    /** A copy of this dashboard with [buttons] replaced (used by the in-app button picker). */
+    fun withButtons(buttons: List<HaButton>): HaDashboardConfig = copy(buttons = buttons)
+
     companion object {
         const val RELATIVE_PATH = "ha/dashboard.json"
         val DEFAULT_IDLE_STATES: Set<String> = linkedSetOf("power_off", "off", "idle", "standby", "none")
         val DEFAULT_EXCLUDE_SENSORS: List<String> = listOf("battery", "thermal", "cpu", "soc", "電池")
+        const val MIN_CLOCK_SCALE = 0.8f
+        const val MAX_CLOCK_SCALE = 1.6f
+        val DEFAULT_ANNOUNCE_STATES: Set<String> = linkedSetOf("finished", "complete", "done")
         private val ACTIONS = setOf("auto", "turn_on", "turn_off", "toggle", "open", "close")
 
         /** Empty, generic configuration used when the file is missing or unreadable. */
@@ -96,7 +112,66 @@ data class HaDashboardConfig(
                 excludeSensors = exclude.map { it.lowercase() }.filter { it.isNotEmpty() },
                 groupClimateByRoom = root.optBoolean("group_climate_by_room", true),
                 maxClimateRooms = root.optInt("max_climate_rooms", 6).coerceIn(0, 50),
+                clockScale = clampClockScale(root.optDouble("clock_scale", 1.0)),
+                burnInShift = root.optBoolean("burn_in_shift", true),
+                announceOnFinish = root.optBoolean("announce_on_finish", true),
+                announceStates = stringList(root.optJSONArray("announce_states"))
+                    ?.map { it.lowercase() }?.filter { it.isNotEmpty() }?.toSet() ?: DEFAULT_ANNOUNCE_STATES,
+                quietHours = root.optString("quiet_hours").trim().let { if (HaQuietHours.parse(it) != null) it else "" },
             )
+        }
+
+        /** Keeps the clock scale inside [MIN_CLOCK_SCALE]..[MAX_CLOCK_SCALE]; NaN or missing gives 1. */
+        fun clampClockScale(value: Double): Float {
+            if (value.isNaN()) return 1.0f
+            return value.toFloat().coerceIn(MIN_CLOCK_SCALE, MAX_CLOCK_SCALE)
+        }
+
+        /**
+         * Writes [config] to files/ha/dashboard.json. Keys already in the file that this class does not
+         * manage are kept; managed keys are rewritten. Writes a temp file first, then renames it.
+         */
+        fun save(context: Context, config: HaDashboardConfig): Boolean = save(file(context), config)
+
+        fun save(file: File, config: HaDashboardConfig): Boolean { return try {
+            file.parentFile?.mkdirs()
+            val root = if (file.isFile) {
+                try { JSONObject(file.readText(Charsets.UTF_8).removePrefix("﻿")) } catch (e: Exception) { JSONObject() }
+            } else JSONObject()
+            root.put("buttons", JSONArray().apply {
+                for (b in config.buttons) put(JSONObject().apply {
+                    put("label", b.label)
+                    put("entity_id", b.entityId)
+                    if (b.action != "auto") put("action", b.action)
+                    if (b.spoken.isNotEmpty()) put("spoken", b.spoken)
+                    if (b.spokenOff.isNotEmpty()) put("spoken_off", b.spokenOff)
+                })
+            })
+            root.put("appliances", JSONArray().apply {
+                for (a in config.appliances) put(JSONObject().apply {
+                    put("entity_id", a.entityId)
+                    put("label", a.label)
+                    put("hide_when_idle", a.hideWhenIdle)
+                })
+            })
+            root.put("state_labels", JSONObject().apply { for ((k, v) in config.stateLabels) put(k, v) })
+            root.put("idle_states", JSONArray(config.idleStates.toList()))
+            root.put("all_idle_label", config.allIdleLabel)
+            root.put("exclude_sensors", JSONArray(config.excludeSensors))
+            root.put("group_climate_by_room", config.groupClimateByRoom)
+            root.put("max_climate_rooms", config.maxClimateRooms)
+            root.put("clock_scale", Math.round(config.clockScale * 1000.0) / 1000.0)
+            root.put("burn_in_shift", config.burnInShift)
+            root.put("announce_on_finish", config.announceOnFinish)
+            root.put("announce_states", JSONArray(config.announceStates.toList()))
+            if (config.quietHours.isNotBlank()) root.put("quiet_hours", config.quietHours) else root.remove("quiet_hours")
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(root.toString(2) + "\n", Charsets.UTF_8)
+            if (file.exists() && !file.delete()) return false
+            tmp.renameTo(file)
+        } catch (e: Exception) {
+            false
+        }
         }
 
         private fun stringList(arr: JSONArray?): List<String>? {
@@ -111,18 +186,18 @@ data class HaDashboardConfig(
  * The screen registers while it exists; otherwise the next onResume re-reads the file anyway.
  */
 object HaDashboardReload {
-    @Volatile private var listener: (() -> Unit)? = null
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
     @Volatile var pending = false
         private set
 
-    fun register(l: () -> Unit) { listener = l }
-    fun unregister(l: () -> Unit) { if (listener === l) listener = null }
+    fun register(l: () -> Unit) { if (!listeners.contains(l)) listeners.add(l) }
+    fun unregister(l: () -> Unit) { listeners.remove(l) }
 
     /** Returns true when a live screen was asked to reload. */
     fun request(): Boolean {
         pending = true
-        val l = listener ?: return false
-        l()
+        if (listeners.isEmpty()) return false
+        listeners.forEach { it() }
         return true
     }
 

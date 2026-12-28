@@ -23,7 +23,8 @@ android {
         versionName = "0.3.3"
         buildConfigField("String", "MUSE_GADGET_SDK_VERSION", "\"$museGadgetSdkVersion\"")
         // Where the app looks for new versions (GitHub Releases).
-        buildConfigField("String", "UPDATE_REPOSITORY", "\"muserooms/android\"")
+        // Empty: this edition does not check the upstream releases for updates.
+        buildConfigField("String", "UPDATE_REPOSITORY", "\"\"")
         buildConfigField("String", "BUILD_DATE", "\"$commitDate\"")
     }
 

@@ -39,4 +39,10 @@
     <string name="ha_msg_failed">HA 請求失敗</string>
     <string name="ha_msg_http">HA 錯誤 %1$d</string>
     <string name="ha_msg_unsupported">不支援的實體或動作</string>
+    <string name="ha_picker_action">從 HA 挑選面板按鈕</string>
+    <string name="ha_picker_title">管理面板按鈕：從 HA 挑選</string>
+    <string name="ha_picker_loading">讀取 HA 實體中…</string>
+    <string name="ha_picker_empty">HA 目前沒有可控制的實體</string>
+    <string name="ha_picker_saved">已將 %1$d 顆按鈕存入 dashboard.json</string>
+    <string name="ha_picker_save_failed">無法儲存 dashboard.json</string>
 </resources>

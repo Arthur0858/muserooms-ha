@@ -82,6 +82,34 @@ The app ID is `io.github.arthur0858.museroomsha`, so it installs alongside upstr
 5. **Optional day/night room backgrounds**: set a day scene and a night scene with the upstream
    scene feature described in [docs/rooms.md](docs/rooms.md).
 
+### In-app button picker
+
+Settings → *Home Assistant* → *HA dashboard config* → *Pick from HA* loads the entities from your
+Home Assistant and shows a checklist of controllable ones (light, switch, cover, fan,
+input_boolean, scene, script), sorted by type and name. Buttons already in dashboard.json
+are pre-checked. On *Save*, unchecked buttons are removed, kept buttons keep their custom label,
+action and spoken texts, and newly checked entities are added with their friendly name. The file is
+written to files/ha/dashboard.json and the screen reloads it at once. No computer or ADB needed.
+
+### Appliance finish announcements and quiet hours
+
+When a configured appliance goes from an active state (for example running, washing, drying,
+paused) to a finished state (announce_states, default finished, complete, done), the
+device speaks "[label] [state]", for example "Washer Finished". It announces once per cycle, never
+on app start, and stays silent during quiet_hours (for example "23:00-06:00", which may cross
+midnight) or when voice feedback is off.
+
+### Standby clock size and burn-in shift
+
+clock_scale (0.8 to 1.6, default 1.0) enlarges the standby clock; its box grows with it and the
+date moves down so nothing is clipped. With burn_in_shift (default true), the clock and the HA
+status strip move by a few pixels once a minute to reduce burn-in on screens that stay on all day.
+
+### Updates
+
+This edition does not check the upstream muserooms/android releases, so it never offers an
+upstream APK that would replace it. Install new versions of this edition from its own releases.
+
 ### dashboard.json fields
 
 | Field | Meaning |
@@ -94,6 +122,11 @@ The app ID is `io.github.arthur0858.museroomsha`, so it installs alongside upstr
 | `exclude_sensors` | Case-insensitive substrings that keep a sensor out of the climate chips. Default `battery`, `thermal`, `cpu`, `soc`. |
 | `group_climate_by_room` | Merge temperature and humidity with the same room name. Default `true`. |
 | `max_climate_rooms` | Maximum climate chips. Default `6`. |
+| clock_scale | Standby clock size multiplier, 0.8-1.6. Default 1.0. |
+| burn_in_shift | Move the clock and HA strip a few pixels each minute. Default true. |
+| announce_on_finish | Speak when an appliance finishes. Default true. |
+| announce_states | Raw states counted as finished. Default finished, complete, done. |
+| quiet_hours | "HH:MM-HH:MM" (may cross midnight) with no finish announcements. Optional. |
 
 The HA token is stored only in the app's private preferences and is never written to the dashboard
 file or logs.
@@ -176,6 +209,30 @@ App ID 為 `io.github.arthur0858.museroomsha`，可與上游 `io.github.museroom
 
 5. **日／夜房間背景（選用）**：依 [docs/rooms.md](docs/rooms.md) 的上游場景功能設定白天與夜間場景。
 
+### 在 App 內挑選按鈕
+
+設定 →「家庭 HA」→「HA 面板設定檔」→「從 HA 挑選面板按鈕」會讀取 Home Assistant 的實體，列出可控制的項目
+（light、switch、cover、fan、input_boolean、scene、script），依類型與名稱排序，
+dashboard.json 裡已有的按鈕會預先勾選。按「儲存」後，取消勾選的按鈕會移除，保留的按鈕維持原本的標籤、
+動作與語音文字，新勾選的實體則以友善名稱加入。結果寫入 files/ha/dashboard.json，畫面立即重新載入，
+不需要電腦或 ADB。
+
+### 家電完成語音提醒與安靜時段
+
+設定的家電從運轉中的狀態（例如 running、washing、drying、paused）變成完成狀態
+（announce_states，預設 finished、complete、done）時，裝置會念出「標籤＋狀態」，例如「洗衣機已完成」。
+每一輪只提醒一次，App 啟動時不提醒；在 quiet_hours（例如 "23:00-06:00"，可跨午夜）內或關閉語音回饋時不播報。
+
+### 待幾時鐘大小與防烙印位移
+
+clock_scale（0.8 到 1.6，預設 1.0）可放大待幾時鐘；時鐘框會一起放大，日期往下移，不會被裁切。
+burn_in_shift（預設 true）開啟時，時鐘與 HA 狀態列每分鐘移動幾個像素，降低長時間顯示造成的烙印。
+
+### 更新
+
+本版本不會檢查上游 muserooms/android 的發行版，因此不會提示安裝會取代本版本的上游 APK。
+請從本版本自己的發行頁安裝新版。
+
 ### dashboard.json 欄位
 
 | 欄位 | 說明 |
@@ -188,6 +245,11 @@ App ID 為 `io.github.arthur0858.museroomsha`，可與上游 `io.github.museroom
 | `exclude_sensors` | 不分大小寫的子字串，符合的感測器不會出現在溫濕度格。預設 `battery`、`thermal`、`cpu`、`soc`、`電池`。 |
 | `group_climate_by_room` | 同一房間的溫度與濕度合併顯示，預設 `true`。 |
 | `max_climate_rooms` | 溫濕度格最多顯示幾個房間，預設 `6`。 |
+| clock_scale | 待幾時鐘放大倍率，0.8–1.6，預設 1.0。 |
+| burn_in_shift | 每分鐘將時鐘與 HA 狀態列移動幾個像素，預設 true。 |
+| announce_on_finish | 家電完成時語音提醒，預設 true。 |
+| announce_states | 視為完成的原始狀態，預設 finished、complete、done。 |
+| quiet_hours | "HH:MM-HH:MM"（可跨午夜），此時段內不播報完成提醒。選填。 |
 
 HA 權杖只存在 App 私有偏好設定中，不會寫入面板設定檔或記錄檔。
 

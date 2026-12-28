@@ -85,6 +85,9 @@ object HaApi {
         return request("POST", serviceUrl(base, call), token, entityBody(entityId))
     }
 
+    /** Same as [getStates]; name used by the in-app entity picker. */
+    fun fetchStates(base: String, token: String): HaResult = getStates(base, token)
+
     fun getStates(base: String, token: String): HaResult =
         request("GET", statesUrl(base), token, null)
 

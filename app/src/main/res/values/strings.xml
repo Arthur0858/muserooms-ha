@@ -367,4 +367,10 @@
     <string name="ha_msg_failed">HA request failed</string>
     <string name="ha_msg_http">HA error %1$d</string>
     <string name="ha_msg_unsupported">Unsupported entity or action</string>
+    <string name="ha_picker_action">Pick from HA</string>
+    <string name="ha_picker_title">Manage buttons: pick from HA</string>
+    <string name="ha_picker_loading">Loading HA entities…</string>
+    <string name="ha_picker_empty">HA has no controllable entities to show</string>
+    <string name="ha_picker_saved">Saved %1$d buttons to dashboard.json</string>
+    <string name="ha_picker_save_failed">Could not save dashboard.json</string>
 </resources>

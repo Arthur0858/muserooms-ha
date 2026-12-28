@@ -78,6 +78,9 @@ class HaOverlay(private val activity: Activity) {
         main.post { onConfigChanged() }
     }
     private val reloadListener: () -> Unit = { main.post { reloadDashboard(force = true) } }
+    private val alerts = HaApplianceAlertTracker()
+    private var shiftStep = 0
+    private var lastShiftMinute = -1L
 
     init {
         dashboard = HaDashboardConfig.load(activity)
@@ -103,6 +106,7 @@ class HaOverlay(private val activity: Activity) {
         main.removeCallbacks(stageTick)
         main.post(stageTick)
         updatePolling()
+        applyBurnInShift()
     }
 
     fun onPause() {
@@ -144,8 +148,11 @@ class HaOverlay(private val activity: Activity) {
         val s = stamp()
         if (!force && s == dashboardStamp) return
         dashboardStamp = s
+        val before = dashboard
         dashboard = HaDashboardConfig.load(activity)
+        if (dashboard.appliances != before.appliances) alerts.reset()
         HaDashboardReload.consumePending()
+        applyBurnInShift()
         buildButtons()
         applyButtonStates()
         if (panelOpen && dashboard.buttons.isEmpty()) statusBar.text = activity.getString(R.string.ha_no_buttons)
@@ -375,9 +382,42 @@ class HaOverlay(private val activity: Activity) {
                 }
                 chip.text = line
                 chip.visibility = if (line.isEmpty()) View.GONE else View.VISIBLE
+                announceFinished(states, cfg)
+                applyBurnInShift()
                 after?.invoke()
             }
         }
+    }
+
+    /** Speaks "[label][finished]" for appliances that just finished (see [HaApplianceAlertTracker]). */
+    private fun announceFinished(states: List<HaEntity>, cfg: HaDashboardConfig) {
+        val now = java.time.LocalTime.now()
+        val said = alerts.onPoll(states, cfg, config.ttsEnabled, now.hour * 60 + now.minute)
+        if (said.isEmpty()) return
+        val v = voice ?: HaVoice(activity).also { voice = it }
+        said.forEachIndexed { i, text ->
+            if (i == 0) v.speak(text) else main.postDelayed({ voice?.speak(text) }, 2500L * i)
+        }
+    }
+
+    /**
+     * Burn-in protection: once per minute moves the bottom HA strip through a small cycle of
+     * offsets within -3dp..+3dp, slowly. Off (or dashboard burn_in_shift=false) returns it to rest.
+     */
+    private fun applyBurnInShift() {
+        if (!dashboard.burnInShift) {
+            if (corner.translationX != 0f || corner.translationY != 0f) {
+                corner.animate().translationX(0f).translationY(0f).setDuration(2000).start()
+            }
+            return
+        }
+        val minute = System.currentTimeMillis() / 60_000L
+        if (minute == lastShiftMinute) return
+        lastShiftMinute = minute
+        val cycle = listOf(0 to 0, 3 to -2, -3 to 2, 2 to 3, -2 to -3, 3 to 3, -3 to -3)
+        val (x, y) = cycle[shiftStep % cycle.size]
+        shiftStep++
+        corner.animate().translationX(dp(x).toFloat()).translationY(dp(y).toFloat()).setDuration(4000).start()
     }
 
     private fun runButton(btn: TextView, b: HaButton) {
