@@ -3888,6 +3888,12 @@ new MutationObserver(sweep).observe(document,{childList:true,subtree:true});
             io.github.muserooms.ha.HaDashboardReload.request()
             haDashStatus.text = haDashSummary()
         }
+        haDashRow.option(getString(R.string.ha_action_export)) {
+            io.github.muserooms.ha.HaSettingsDialogs.startExportDashboard(this@MainActivity)
+        }
+        haDashRow.option(getString(R.string.ha_action_import)) {
+            io.github.muserooms.ha.HaSettingsDialogs.startImportDashboard(this@MainActivity)
+        }
         val haTtsSwitch = museSwitch(getString(R.string.ha_settings_tts)) { haConfig.ttsEnabled = it }
         row(getString(R.string.ha_settings_tts)).addView(haTtsSwitch, 90, 60)
         haSettingsRefresh = {
@@ -5489,6 +5495,15 @@ new MutationObserver(sweep).observe(document,{childList:true,subtree:true});
         cornerRadius = radiusPx
         setColor(fillColor)
         if (strokeWidthPx > 0) setStroke(strokeWidthPx, strokeColor)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (io.github.muserooms.ha.HaSettingsDialogs.handleTransferResult(this, requestCode, resultCode, data) {
+                haSettingsRefresh?.invoke()
+            }
+        ) return
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun dp(v: Int): Int =

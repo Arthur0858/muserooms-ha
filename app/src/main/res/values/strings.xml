@@ -380,4 +380,25 @@
     <string name="ha_picker_empty">HA has no controllable entities to show</string>
     <string name="ha_picker_saved">Saved %1$d buttons to dashboard.json</string>
     <string name="ha_picker_save_failed">Could not save dashboard.json</string>
+    <string name="ha_action_export">Export config</string>
+    <string name="ha_action_import">Import config</string>
+    <string name="ha_export_ok">Exported dashboard.json (no HA token included)</string>
+    <string name="ha_export_failed">Could not export dashboard.json</string>
+    <string name="ha_import_ok">Imported dashboard.json: %1$d buttons, %2$d appliances</string>
+    <string name="ha_import_failed_title">Import failed</string>
+    <string name="ha_import_err_empty">The selected file is empty.</string>
+    <string name="ha_import_err_too_large">The selected file is too large (max 256 KB).</string>
+    <string name="ha_import_err_invalid_json">Invalid JSON: %1$s</string>
+    <string name="ha_import_err_not_object">Expected a JSON object ({…}), not a list.</string>
+    <string name="ha_import_err_unknown">This file does not look like a dashboard.json config.</string>
+    <string name="ha_import_err_schema">Invalid dashboard config: %1$s</string>
+    <string name="ha_import_err_read">Could not read the selected file.</string>
+    <string name="ha_import_err_save">Could not save imported dashboard.json.</string>
+    <string name="ha_file_picker_unavailable">No file picker app is available on this device.</string>
+    <string name="ha_reconnecting_in">Reconnecting in %1$ds</string>
+    <string name="ha_last_updated">Last ok %1$s</string>
+    <string name="ha_guard_battery">Bat</string>
+    <string name="ha_guard_plug_on">Plug ON</string>
+    <string name="ha_guard_plug_off">Plug OFF</string>
+    <string name="ha_guard_plug_unknown">Plug --</string>
 </resources>

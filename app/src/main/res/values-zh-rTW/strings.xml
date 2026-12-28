@@ -52,4 +52,25 @@
     <string name="ha_picker_empty">HA 目前沒有可控制的實體</string>
     <string name="ha_picker_saved">已將 %1$d 顆按鈕存入 dashboard.json</string>
     <string name="ha_picker_save_failed">無法儲存 dashboard.json</string>
+    <string name="ha_action_export">匯出設定</string>
+    <string name="ha_action_import">匯入設定</string>
+    <string name="ha_export_ok">已匯出 dashboard.json（不含 HA 權杖）</string>
+    <string name="ha_export_failed">無法匯出 dashboard.json</string>
+    <string name="ha_import_ok">已匯入 dashboard.json：%1$d 顆按鈕、%2$d 台家電</string>
+    <string name="ha_import_failed_title">匯入失敗</string>
+    <string name="ha_import_err_empty">所選檔案是空的。</string>
+    <string name="ha_import_err_too_large">所選檔案過大（上限 256 KB）。</string>
+    <string name="ha_import_err_invalid_json">JSON 格式不正確：%1$s</string>
+    <string name="ha_import_err_not_object">設定檔最外層必須是 JSON 物件（{…}），不是陣列。</string>
+    <string name="ha_import_err_unknown">此檔案看起來不是 dashboard.json 設定檔。</string>
+    <string name="ha_import_err_schema">面板設定欄位無效：%1$s</string>
+    <string name="ha_import_err_read">無法讀取所選檔案。</string>
+    <string name="ha_import_err_save">無法寫入匯入的 dashboard.json。</string>
+    <string name="ha_file_picker_unavailable">此裝置沒有可用的檔案選擇器。</string>
+    <string name="ha_reconnecting_in">重新連線中，%1$d 秒後重試</string>
+    <string name="ha_last_updated">上次更新 %1$s</string>
+    <string name="ha_guard_battery">電量</string>
+    <string name="ha_guard_plug_on">插座開</string>
+    <string name="ha_guard_plug_off">插座關</string>
+    <string name="ha_guard_plug_unknown">插座未知</string>
 </resources>

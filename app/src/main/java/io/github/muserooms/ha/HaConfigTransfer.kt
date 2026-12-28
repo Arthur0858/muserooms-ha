@@ -1,0 +1,273 @@
+package io.github.muserooms.ha
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** Validation failure kind when importing a dashboard.json file. */
+enum class HaImportError {
+    NONE,
+    EMPTY,
+    TOO_LARGE,
+    INVALID_JSON,
+    NOT_OBJECT,
+    INVALID_SCHEMA,
+    UNKNOWN_CONFIG,
+}
+
+/** Result of validating and sanitizing a candidate dashboard.json import. */
+data class HaConfigImportResult(
+    val ok: Boolean,
+    val error: HaImportError = HaImportError.NONE,
+    val detail: String = "",
+    val config: HaDashboardConfig = HaDashboardConfig.EMPTY,
+    val sanitizedJson: String = "",
+    val strippedSecretKeys: List<String> = emptyList(),
+)
+
+/**
+ * Pure import/export helper for dashboard.json.
+ * - Export always produces clean, formatted JSON and strips any token/secret keys; it never reads
+ *   or includes the HA access token from SharedPreferences.
+ * - Import validates JSON syntax, size, and dashboard schema before writing to private storage.
+ */
+object HaConfigTransfer {
+    const val MAX_IMPORT_BYTES = 256 * 1024
+    const val EXPORT_FILENAME = "dashboard.json"
+
+    private val KNOWN_TOP_KEYS = setOf(
+        "buttons",
+        "appliances",
+        "state_labels",
+        "idle_states",
+        "all_idle_label",
+        "exclude_sensors",
+        "group_climate_by_room",
+        "max_climate_rooms",
+        "clock_scale",
+        "burn_in_shift",
+        "announce_on_finish",
+        "announce_states",
+        "quiet_hours",
+        "battery_guard",
+    )
+
+    private val SECRET_KEY_PARTS = listOf(
+        "token",
+        "authorization",
+        "bearer",
+        "password",
+        "secret",
+        "api_key",
+        "apikey",
+    )
+
+    fun isSecretKey(key: String): Boolean {
+        val k = key.trim().lowercase()
+        return SECRET_KEY_PARTS.any { k.contains(it) }
+    }
+
+    /** Recursively removes any secret/token-like keys from [obj]. Returns removed key paths. */
+    fun stripSecrets(obj: JSONObject, prefix: String = ""): List<String> {
+        val removed = mutableListOf<String>()
+        val keys = obj.keys().asSequence().toList()
+        for (k in keys) {
+            val path = if (prefix.isEmpty()) k else "$prefix.$k"
+            if (isSecretKey(k)) {
+                obj.remove(k)
+                removed += path
+                continue
+            }
+            val v = obj.opt(k)
+            when (v) {
+                is JSONObject -> removed += stripSecrets(v, path)
+                is JSONArray -> stripSecretsInArray(v, path, removed)
+            }
+        }
+        return removed
+    }
+
+    private fun stripSecretsInArray(arr: JSONArray, prefix: String, removed: MutableList<String>) {
+        for (i in 0 until arr.length()) {
+            val v = arr.opt(i)
+            val path = "$prefix[$i]"
+            when (v) {
+                is JSONObject -> removed += stripSecrets(v, path)
+                is JSONArray -> stripSecretsInArray(v, path, removed)
+            }
+        }
+    }
+
+    /** Serializes [config] into a JSONObject, optionally merging onto [existingRaw], without secrets. */
+    fun toJsonObject(config: HaDashboardConfig, existingRaw: String? = null): JSONObject {
+        val root = if (!existingRaw.isNullOrBlank()) {
+            try { JSONObject(existingRaw.removePrefix("\uFEFF")) } catch (_: Exception) { JSONObject() }
+        } else JSONObject()
+        root.put("buttons", JSONArray().apply {
+            for (b in config.buttons) put(JSONObject().apply {
+                put("label", b.label)
+                put("entity_id", b.entityId)
+                if (b.action != "auto") put("action", b.action)
+                if (b.spoken.isNotEmpty()) put("spoken", b.spoken)
+                if (b.spokenOff.isNotEmpty()) put("spoken_off", b.spokenOff)
+            })
+        })
+        root.put("appliances", JSONArray().apply {
+            for (a in config.appliances) put(JSONObject().apply {
+                put("entity_id", a.entityId)
+                put("label", a.label)
+                put("hide_when_idle", a.hideWhenIdle)
+            })
+        })
+        root.put("state_labels", JSONObject().apply { for ((k, v) in config.stateLabels) put(k, v) })
+        root.put("idle_states", JSONArray(config.idleStates.toList()))
+        root.put("all_idle_label", config.allIdleLabel)
+        root.put("exclude_sensors", JSONArray(config.excludeSensors))
+        root.put("group_climate_by_room", config.groupClimateByRoom)
+        root.put("max_climate_rooms", config.maxClimateRooms)
+        root.put("clock_scale", Math.round(config.clockScale * 1000.0) / 1000.0)
+        root.put("burn_in_shift", config.burnInShift)
+        root.put("announce_on_finish", config.announceOnFinish)
+        root.put("announce_states", JSONArray(config.announceStates.toList()))
+        if (config.quietHours.isNotBlank()) root.put("quiet_hours", config.quietHours) else root.remove("quiet_hours")
+        val bg = config.batteryGuard
+        if (bg.enabled || bg.batteryEntity.isNotEmpty() || bg.plugEntity.isNotEmpty() || root.has("battery_guard")) {
+            val bgObj = root.optJSONObject("battery_guard") ?: JSONObject()
+            bgObj.put("enabled", bg.enabled)
+            bgObj.put("battery_entity", bg.batteryEntity)
+            bgObj.put("plug_entity", bg.plugEntity)
+            bgObj.put("low", bg.low)
+            bgObj.put("high", bg.high)
+            root.put("battery_guard", bgObj)
+        }
+        stripSecrets(root)
+        return root
+    }
+
+    /** Produces formatted dashboard.json text for export. Never includes any token or secret key. */
+    fun exportJson(config: HaDashboardConfig, existingRaw: String? = null): String =
+        toJsonObject(config, existingRaw).toString(2) + "\n"
+
+    /** Exports directly from an on-disk dashboard.json (or defaults when missing), stripping secrets. */
+    fun exportFromFile(file: File): String {
+        val raw = if (file.isFile) runCatching { file.readText(Charsets.UTF_8) }.getOrNull() else null
+        val cfg = if (raw != null) HaDashboardConfig.parse(raw) else HaDashboardConfig.EMPTY
+        return exportJson(cfg, raw)
+    }
+
+    private fun isValidEntityId(id: String): Boolean {
+        val dot = id.indexOf('.')
+        return dot > 0 && dot < id.length - 1 && !id.any { it.isWhitespace() }
+    }
+
+    /** Validates candidate dashboard.json text and returns a sanitized copy ready to save. */
+    fun validateAndSanitize(raw: String?): HaConfigImportResult {
+        if (raw == null || raw.isBlank()) {
+            return HaConfigImportResult(ok = false, error = HaImportError.EMPTY)
+        }
+        val bytes = raw.toByteArray(Charsets.UTF_8).size
+        if (bytes > MAX_IMPORT_BYTES) {
+            return HaConfigImportResult(ok = false, error = HaImportError.TOO_LARGE, detail = "$bytes bytes")
+        }
+        val cleaned = raw.removePrefix("\uFEFF").trim()
+        if (cleaned.startsWith("[")) {
+            val isArray = runCatching { JSONArray(cleaned) }.isSuccess
+            return HaConfigImportResult(
+                ok = false,
+                error = if (isArray) HaImportError.NOT_OBJECT else HaImportError.INVALID_JSON,
+                detail = if (isArray) "JSON array" else "malformed JSON",
+            )
+        }
+        val root = try {
+            JSONObject(cleaned)
+        } catch (e: Exception) {
+            return HaConfigImportResult(
+                ok = false,
+                error = HaImportError.INVALID_JSON,
+                detail = e.message.orEmpty().take(120),
+            )
+        }
+
+        val stripped = stripSecrets(root)
+
+        val keys = root.keys().asSequence().toSet()
+        if (keys.isNotEmpty() && keys.none { it in KNOWN_TOP_KEYS }) {
+            return HaConfigImportResult(
+                ok = false,
+                error = HaImportError.UNKNOWN_CONFIG,
+                detail = keys.take(4).joinToString(", "),
+            )
+        }
+
+        schemaError(root)?.let { detail ->
+            return HaConfigImportResult(
+                ok = false,
+                error = HaImportError.INVALID_SCHEMA,
+                detail = detail,
+            )
+        }
+
+        val sanitized = root.toString(2) + "\n"
+        val cfg = HaDashboardConfig.parse(sanitized)
+        return HaConfigImportResult(
+            ok = true,
+            error = HaImportError.NONE,
+            config = cfg,
+            sanitizedJson = sanitized,
+            strippedSecretKeys = stripped,
+        )
+    }
+
+    private fun schemaError(root: JSONObject): String? {
+        if (root.has("buttons")) {
+            val arr = root.optJSONArray("buttons") ?: return "buttons must be an array"
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: return "buttons[$i] must be an object"
+                val label = (o.opt("label") as? String)?.trim().orEmpty()
+                val entity = (o.opt("entity_id") as? String)?.trim().orEmpty()
+                if (label.isEmpty()) return "buttons[$i].label is required"
+                if (!isValidEntityId(entity)) return "buttons[$i].entity_id is invalid"
+            }
+        }
+        if (root.has("appliances")) {
+            val arr = root.optJSONArray("appliances") ?: return "appliances must be an array"
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: return "appliances[$i] must be an object"
+                val entity = (o.opt("entity_id") as? String)?.trim().orEmpty()
+                if (!isValidEntityId(entity)) return "appliances[$i].entity_id is invalid"
+            }
+        }
+        if (root.has("state_labels") && root.optJSONObject("state_labels") == null) {
+            return "state_labels must be an object"
+        }
+        for (k in listOf("idle_states", "exclude_sensors", "announce_states")) {
+            if (root.has(k) && root.optJSONArray(k) == null) return "$k must be an array"
+        }
+        if (root.has("clock_scale") && root.opt("clock_scale") !is Number) {
+            return "clock_scale must be a number"
+        }
+        if (root.has("max_climate_rooms")) {
+            val n = root.opt("max_climate_rooms") as? Number ?: return "max_climate_rooms must be a number"
+            if (n.toInt() < 0) return "max_climate_rooms must be >= 0"
+        }
+        if (root.has("battery_guard")) {
+            val bg = root.optJSONObject("battery_guard") ?: return "battery_guard must be an object"
+            val lowVal = if (bg.has("low")) (bg.opt("low") as? Number)?.toInt() ?: return "battery_guard.low must be a number" else 35
+            val highVal = if (bg.has("high")) (bg.opt("high") as? Number)?.toInt() ?: return "battery_guard.high must be a number" else 80
+            if (lowVal !in 1..99 || highVal !in 1..100 || lowVal >= highVal) {
+                return "battery_guard requires 1 <= low < high <= 100"
+            }
+        }
+        return null
+    }
+
+    /** Atomically writes validated dashboard JSON to [file] using a temporary sibling file. */
+    fun writeImported(file: File, sanitizedJson: String): Boolean = try {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(sanitizedJson, Charsets.UTF_8)
+        if (file.exists() && !file.delete()) false else tmp.renameTo(file)
+    } catch (_: Exception) {
+        false
+    }
+}

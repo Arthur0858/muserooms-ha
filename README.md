@@ -112,7 +112,9 @@ request timed out, the host name could not be found, the connection was refused 
 port), the TLS/SSL handshake failed, plain HTTP is blocked for that address, or the address is not a
 Home Assistant server. While the failure is temporary, the status is polled again sooner and the
 delay doubles after each failure (5 s, 10 s, 20 s, 40 s, up to the normal 60 s), so the screen
-recovers quickly once HA is back. A rejected token keeps the normal interval.
+recovers quickly once HA is back. While disconnected, the panel shows a live retry countdown
+("Reconnecting in Ns") alongside the last successful update time. A rejected token keeps the normal
+interval.
 
 ### Optional charging protection (battery guard)
 
@@ -120,7 +122,16 @@ dashboard.json may contain a battery_guard object: enabled (default false), batt
 sensor with the battery percentage of the device showing this screen), plug_entity (the switch.*
 smart plug powering its charger), low (default 35) and high (default 80). When enabled, the plug is
 turned on while the battery is below low and turned off while it is above high; between the two
-nothing changes. Missing or unavailable states never switch the plug.
+nothing changes. Missing or unavailable states never switch the plug. When enabled and configured,
+the status strip also shows the live battery percentage and plug state (e.g. `Bat 62% · Plug ON`).
+
+### Import / export dashboard.json (no ADB required)
+
+In **Settings → Home Assistant → Dashboard**, tap **Export config** to save `dashboard.json` through
+Android's system file picker (SAF), or **Import config** to load one from storage. Exported files
+never contain your Home Assistant access token (any token/secret-like keys are stripped). Imported
+files are validated for JSON syntax, size, and dashboard schema before replacing the active config,
+with clear error messages if something is wrong.
 
 ### Updates
 
@@ -251,13 +262,20 @@ burn_in_shift（預設 true）開啟時，時鐘與 HA 狀態列每分鐘移動�
 無法連上 Home Assistant 時，面板會說明原因：權杖被拒（401/403）、連線逾時、找不到主機名稱、連線被拒（請檢查位址與連接埠）、
 TLS/SSL 交握失敗、該位址不允許明文 HTTP，或該位址不是 Home Assistant 伺服器。若是暫時性失敗，會提早再次輪詢，
 每次失敗後等待時間加倍（5 秒、10 秒、20 秒、40 秒，最多回到原本的 60 秒），HA 恢復後畫面能很快重新連上。
-權杖被拒時維持原本的輪詢間隔。
+斷線期間面板會即時顯示「重新連線中，N 秒後重試」倒數與上次成功更新時間。權杖被拒時維持原本的輪詢間隔。
 
 ### 可選的充電保護（電池保護）
 
 dashboard.json 可加入 battery_guard 物件：enabled（預設 false）、battery_entity（顯示本畫面裝置的電池百分比感測器）、
 plug_entity（供電給充電器的 switch.* 智慧插座）、low（預設 35）、high（預設 80）。啟用後，電量低於 low 時開啟插座，
-高於 high 時關閉插座；介於兩者之間不動作。狀態缺少或無法取得時不會切換插座。
+高於 high 時關閉插座；介於兩者之間不動作。狀態缺少或無法取得時不會切換插座。啟用且設定完整時，
+狀態列會一併顯示目前電量與插座狀態（例如 `電量 62% · 插座開`）。
+
+### 設定匯入／匯出（免 ADB）
+
+在「**設定 → Home Assistant → 面板設定**」點選「**匯出設定**」即可透過 Android 系統檔案選擇器（SAF）
+匯出 `dashboard.json`，點選「**匯入設定**」即可從本機匯入設定檔。匯出檔案絕不包含 HA 權杖（並會自動清除任何權杖／密鑰欄位）；
+匯入前會驗證 JSON 語法、大小與設定欄位，若有錯誤會顯示明確原因，不會覆蓋既有設定。
 
 ### 更新
 

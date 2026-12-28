@@ -1,7 +1,15 @@
 package io.github.muserooms.ha
 
+import kotlin.math.roundToInt
+
 /** What the battery guard wants the charging plug to do. */
 enum class HaGuardAction { NONE, TURN_ON, TURN_OFF }
+
+/** Live snapshot of battery guard entities for status display. */
+data class HaBatteryGuardStatus(
+    val batteryPercent: Int?,
+    val plugOn: Boolean?,
+)
 
 /** Optional charging protection: keep a device battery between [low] and [high] percent with a smart plug. */
 data class HaBatteryGuardConfig(
@@ -53,5 +61,39 @@ object HaBatteryGuard {
         HaGuardAction.TURN_ON -> "turn_on"
         HaGuardAction.TURN_OFF -> "turn_off"
         HaGuardAction.NONE -> null
+    }
+
+    /**
+     * Reads current battery percentage and plug on/off state when the guard is active.
+     * Returns null while the guard is disabled or incomplete so the status strip stays clean.
+     */
+    fun status(config: HaBatteryGuardConfig, states: Map<String, HaEntity>): HaBatteryGuardStatus? {
+        if (!config.active) return null
+        val pct = percent(states[config.batteryEntity]?.state)?.roundToInt()
+        val plugRaw = states[config.plugEntity]?.state?.trim()?.lowercase()
+        val plugOn = when (plugRaw) {
+            "on" -> true
+            "off" -> false
+            else -> null
+        }
+        return HaBatteryGuardStatus(batteryPercent = pct, plugOn = plugOn)
+    }
+
+    /** Formats a [HaBatteryGuardStatus] into a concise localized segment, or null when inactive. */
+    fun formatStatus(
+        status: HaBatteryGuardStatus?,
+        batteryLabel: String,
+        plugOnLabel: String,
+        plugOffLabel: String,
+        plugUnknownLabel: String,
+    ): String? {
+        if (status == null) return null
+        val pctText = status.batteryPercent?.let { "$it%" } ?: "--"
+        val plugText = when (status.plugOn) {
+            true -> plugOnLabel
+            false -> plugOffLabel
+            null -> plugUnknownLabel
+        }
+        return "$batteryLabel $pctText · $plugText"
     }
 }

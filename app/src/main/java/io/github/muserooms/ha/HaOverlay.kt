@@ -70,9 +70,19 @@ class HaOverlay(private val activity: Activity) {
     }
 
     /** Next poll after the normal interval, or sooner with exponential backoff while HA is unreachable. */
-    private fun scheduleNextPoll() {
+    private fun scheduleNextPoll(): Long {
         main.removeCallbacks(pollTick)
-        if (polling) main.postDelayed(pollTick, backoff.nextDelayMs())
+        val delayMs = backoff.nextDelayMs()
+        if (polling) main.postDelayed(pollTick, delayMs)
+        return delayMs
+    }
+
+    private val countdownTick = object : Runnable {
+        override fun run() {
+            if (!panelOpen || lastErrorText.isEmpty() || !lastErrorTransient) return
+            updateDisconnectDisplay()
+            main.postDelayed(this, 1000L)
+        }
     }
     private val stageTick = object : Runnable {
         override fun run() {
@@ -86,6 +96,10 @@ class HaOverlay(private val activity: Activity) {
     private val reloadListener: () -> Unit = { main.post { reloadDashboard(force = true) } }
     private val alerts = HaApplianceAlertTracker()
     private val backoff = HaReconnectBackoff(baseMs = POLL_MS, maxMs = POLL_MS)
+    private var lastSuccessAtMs = 0L
+    private var nextRetryAtMs = 0L
+    private var lastErrorText = ""
+    private var lastErrorTransient = false
     private var guardInFlight = false
     private var shiftStep = 0
     private var lastShiftMinute = -1L
@@ -329,8 +343,10 @@ class HaOverlay(private val activity: Activity) {
         statusBar.text = when {
             !config.hasToken -> activity.getString(R.string.ha_no_token_hint)
             dashboard.buttons.isEmpty() -> activity.getString(R.string.ha_no_buttons)
+            lastErrorText.isNotEmpty() -> buildDisconnectLine()
             else -> activity.getString(R.string.ha_loading)
         }
+        if (lastErrorText.isNotEmpty() && lastErrorTransient) startCountdown()
         refreshStatus()
         armAutoClose()
         updatePolling()
@@ -340,6 +356,7 @@ class HaOverlay(private val activity: Activity) {
         if (!panelOpen) return
         panel.visibility = View.GONE
         main.removeCallbacks(autoClose)
+        main.removeCallbacks(countdownTick)
         updateCornerVisibility()
         updatePolling()
     }
@@ -363,6 +380,7 @@ class HaOverlay(private val activity: Activity) {
     private fun stopPolling() {
         polling = false
         main.removeCallbacks(pollTick)
+        main.removeCallbacks(countdownTick)
     }
 
     private fun refreshStatus(after: (() -> Unit)? = null) {
@@ -377,27 +395,76 @@ class HaOverlay(private val activity: Activity) {
             val line = if (res.ok) HaStatus.line(states, cfg) else ""
             main.post {
                 statusInFlight = false
-                if (res.ok) backoff.onSuccess() else backoff.onFailure(HaErrorClassifier.isTransient(res.message))
-                scheduleNextPoll()
+                val transient = !res.ok && HaErrorClassifier.isTransient(res.message)
+                if (res.ok) backoff.onSuccess() else backoff.onFailure(transient)
+                val delayMs = scheduleNextPoll()
                 if (!res.ok) {
-                    if (panelOpen) statusBar.text = HaTexts.message(activity, res)
+                    lastErrorText = HaTexts.message(activity, res)
+                    lastErrorTransient = transient
+                    nextRetryAtMs = if (transient) System.currentTimeMillis() + delayMs else 0L
+                    if (panelOpen) {
+                        updateDisconnectDisplay()
+                        if (transient) startCountdown() else main.removeCallbacks(countdownTick)
+                    }
                     chip.visibility = View.GONE
                     after?.invoke()
                     return@post
                 }
+                lastSuccessAtMs = System.currentTimeMillis()
+                lastErrorText = ""
+                lastErrorTransient = false
+                nextRetryAtMs = 0L
+                main.removeCallbacks(countdownTick)
                 lastStates = states.associateBy { it.entityId }
                 applyButtonStates()
+                val guardLine = formatBatteryGuardStatus(cfg.batteryGuard, lastStates)
+                val displayLine = listOfNotNull(line.takeIf { it.isNotEmpty() }, guardLine).joinToString(" ｜ ")
                 if (panelOpen && dashboard.buttons.isNotEmpty()) {
-                    statusBar.text = line.ifEmpty { activity.getString(R.string.ha_connected_no_status) }
+                    statusBar.text = displayLine.ifEmpty { activity.getString(R.string.ha_connected_no_status) }
                 }
-                chip.text = line
-                chip.visibility = if (line.isEmpty()) View.GONE else View.VISIBLE
+                chip.text = displayLine
+                chip.visibility = if (displayLine.isEmpty()) View.GONE else View.VISIBLE
                 announceFinished(states, cfg)
                 applyBurnInShift()
                 runBatteryGuard(base, token, cfg.batteryGuard, lastStates)
                 after?.invoke()
             }
         }
+    }
+
+    private fun startCountdown() {
+        main.removeCallbacks(countdownTick)
+        main.postDelayed(countdownTick, 1000L)
+    }
+
+    private fun buildDisconnectLine(): String {
+        val retrySec = if (lastErrorTransient && nextRetryAtMs > 0L) {
+            HaReconnectDisplay.remainingSeconds(nextRetryAtMs, System.currentTimeMillis())
+        } else null
+        val lastHm = HaReconnectDisplay.formatTimeHm(lastSuccessAtMs)
+        return HaReconnectDisplay.formatDisconnectStatus(
+            errorText = lastErrorText,
+            retryInSec = retrySec,
+            lastSuccessHm = lastHm,
+            retryLabel = { s -> activity.getString(R.string.ha_reconnecting_in, s) },
+            lastSuccessLabel = { hm -> activity.getString(R.string.ha_last_updated, hm) },
+        )
+    }
+
+    private fun updateDisconnectDisplay() {
+        if (!panelOpen || lastErrorText.isEmpty()) return
+        statusBar.text = buildDisconnectLine()
+    }
+
+    private fun formatBatteryGuardStatus(guard: HaBatteryGuardConfig, states: Map<String, HaEntity>): String? {
+        val snap = HaBatteryGuard.status(guard, states) ?: return null
+        return HaBatteryGuard.formatStatus(
+            status = snap,
+            batteryLabel = activity.getString(R.string.ha_guard_battery),
+            plugOnLabel = activity.getString(R.string.ha_guard_plug_on),
+            plugOffLabel = activity.getString(R.string.ha_guard_plug_off),
+            plugUnknownLabel = activity.getString(R.string.ha_guard_plug_unknown),
+        )
     }
 
     /** Optional charging protection: switches the configured plug when the battery leaves [low, high]. */

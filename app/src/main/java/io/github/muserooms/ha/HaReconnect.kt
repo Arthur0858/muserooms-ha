@@ -6,6 +6,9 @@ import java.net.MalformedURLException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import javax.net.ssl.SSLException
 
 /**
@@ -87,5 +90,42 @@ class HaReconnectBackoff(
 
     fun reset() {
         consecutiveFailures = 0
+    }
+}
+
+/** Pure formatting helpers for disconnect countdown and last successful poll time. */
+object HaReconnectDisplay {
+    private val HM_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+    /** Whole seconds remaining until [nextRetryAtMs], rounded up and clamped to >= 0. */
+    fun remainingSeconds(nextRetryAtMs: Long, nowMs: Long): Int {
+        if (nextRetryAtMs <= 0L) return 0
+        val diff = nextRetryAtMs - nowMs
+        if (diff <= 0L) return 0
+        return ((diff + 999L) / 1000L).toInt()
+    }
+
+    /** Formats [epochMs] as HH:mm in [zone], or empty string when [epochMs] <= 0. */
+    fun formatTimeHm(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+        if (epochMs <= 0L) return ""
+        return Instant.ofEpochMilli(epochMs).atZone(zone).format(HM_FORMAT)
+    }
+
+    /**
+     * Composes a one-line disconnect status combining the error reason, optional retry countdown,
+     * and optional last successful update timestamp.
+     */
+    fun formatDisconnectStatus(
+        errorText: String,
+        retryInSec: Int?,
+        lastSuccessHm: String?,
+        retryLabel: (Int) -> String,
+        lastSuccessLabel: (String) -> String,
+    ): String {
+        val parts = mutableListOf<String>()
+        if (errorText.isNotBlank()) parts += errorText.trim()
+        if (retryInSec != null) parts += retryLabel(retryInSec.coerceAtLeast(0))
+        if (!lastSuccessHm.isNullOrBlank()) parts += lastSuccessLabel(lastSuccessHm.trim())
+        return parts.joinToString(" · ")
     }
 }
