@@ -1,0 +1,446 @@
+package io.github.muserooms.ha
+
+import android.app.Activity
+import android.content.SharedPreferences
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import io.github.muserooms.R
+import io.github.muserooms.service.MuseRoomsRuntime
+import io.github.muserooms.service.ScreenStage
+import java.util.concurrent.Executors
+
+/**
+ * Local Home Assistant layer drawn over MuseRooms' own screen:
+ * a small "Home control" pill in the lower-right corner, an optional one-line status chip beside it,
+ * and a full-screen HA panel (status bar, buttons from files/ha/dashboard.json, back to standby,
+ * 60 s idle auto-close). Everything of MuseRooms underneath is left as it was.
+ */
+class HaOverlay(private val activity: Activity) {
+    private val config = HaConfig(activity)
+    private val main = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor()
+    private var voice: HaVoice? = null
+    private var resumed = false
+    private var polling = false
+    private var statusInFlight = false
+    /** Set by MainActivity while its settings or PIN pad covers the screen. */
+    @Volatile var covered = false
+
+    private var dashboard = HaDashboardConfig.EMPTY
+    private var dashboardStamp = Long.MIN_VALUE
+    /** Last known states by entity id, for button highlighting and toggle speech. */
+    private var lastStates: Map<String, HaEntity> = emptyMap()
+    private val flashing = HashSet<TextView>()
+
+    private val root = FrameLayout(activity)
+    private val corner = LinearLayout(activity)
+    private val chip = TextView(activity)
+    private val pill = TextView(activity)
+    private val panel = object : FrameLayout(activity) {
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) armAutoClose()
+            return super.dispatchTouchEvent(ev)
+        }
+    }
+    private val statusBar = TextView(activity)
+    private lateinit var grid: LinearLayout
+    private val buttons = mutableListOf<TextView>()
+
+    private val autoClose = Runnable { closePanel() }
+    private val pollTick = object : Runnable {
+        override fun run() {
+            reloadDashboardIfChanged()
+            refreshStatus()
+            main.postDelayed(this, POLL_MS)
+        }
+    }
+    private val stageTick = object : Runnable {
+        override fun run() {
+            updateCornerVisibility()
+            main.postDelayed(this, 1000)
+        }
+    }
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        main.post { onConfigChanged() }
+    }
+    private val reloadListener: () -> Unit = { main.post { reloadDashboard(force = true) } }
+
+    init {
+        dashboard = HaDashboardConfig.load(activity)
+        dashboardStamp = stamp()
+        buildCorner()
+        buildPanel()
+        root.addView(corner, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
+            marginEnd = dp(10); bottomMargin = dp(8)
+        })
+        root.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val content = activity.findViewById<ViewGroup>(android.R.id.content)
+        content.addView(root, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        config.registerListener(prefsListener)
+        HaDashboardReload.register(reloadListener)
+        onConfigChanged()
+    }
+
+    // ---- lifecycle (called by MainActivity) ----
+
+    fun onResume() {
+        resumed = true
+        reloadDashboardIfChanged(force = HaDashboardReload.consumePending())
+        main.removeCallbacks(stageTick)
+        main.post(stageTick)
+        updatePolling()
+    }
+
+    fun onPause() {
+        resumed = false
+        main.removeCallbacks(stageTick)
+        stopPolling()
+    }
+
+    fun onDestroy() {
+        config.unregisterListener(prefsListener)
+        HaDashboardReload.unregister(reloadListener)
+        main.removeCallbacksAndMessages(null)
+        voice?.shutdown()
+        voice = null
+        io.shutdownNow()
+    }
+
+    /** Back closes the HA panel first. Returns true when it did. */
+    fun onBack(): Boolean {
+        if (!panelOpen) return false
+        closePanel()
+        return true
+    }
+
+    val panelOpen: Boolean get() = panel.visibility == View.VISIBLE
+
+    // ---- dashboard config ----
+
+    private fun stamp(): Long {
+        val f = HaDashboardConfig.file(activity)
+        return if (f.isFile) f.lastModified() xor (f.length() shl 20) else -1L
+    }
+
+    private fun reloadDashboardIfChanged(force: Boolean = false) {
+        if (force || stamp() != dashboardStamp) reloadDashboard(force = true)
+    }
+
+    private fun reloadDashboard(force: Boolean) {
+        val s = stamp()
+        if (!force && s == dashboardStamp) return
+        dashboardStamp = s
+        dashboard = HaDashboardConfig.load(activity)
+        HaDashboardReload.consumePending()
+        buildButtons()
+        applyButtonStates()
+        if (panelOpen && dashboard.buttons.isEmpty()) statusBar.text = activity.getString(R.string.ha_no_buttons)
+        if (config.hasToken) refreshStatus()
+    }
+
+    // ---- views ----
+
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), activity.resources.displayMetrics).toInt()
+
+    private fun rounded(color: Int, radiusDp: Float, stroke: Int = 0) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = radiusDp * activity.resources.displayMetrics.density
+        if (stroke != 0) setStroke(dp(1), stroke)
+    }
+
+    private fun text(value: String, sizeSp: Float, bold: Boolean = false) = TextView(activity).apply {
+        text = value
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+        setTextColor(Color.WHITE)
+        if (bold) typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+    }
+
+    private fun buildCorner() {
+        corner.orientation = LinearLayout.HORIZONTAL
+        corner.gravity = Gravity.CENTER_VERTICAL
+        chip.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(0xFFE6ECFF.toInt())
+            setPadding(dp(10), 0, dp(10), 0)
+            background = rounded(0x9910172E.toInt(), 14f)
+            maxLines = 1
+            maxWidth = dp(520)
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+        }
+        pill.apply {
+            text = "⌂ " + activity.getString(R.string.ha_panel_title)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(12), 0, dp(12), 0)
+            background = rounded(0xB31E2A4A.toInt(), 16f, 0x55FFFFFF)
+            contentDescription = activity.getString(R.string.ha_panel_title)
+            setOnClickListener { openPanel() }
+        }
+        corner.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, dp(28)).apply { marginEnd = dp(6) })
+        corner.addView(pill, LinearLayout.LayoutParams(WRAP_CONTENT, dp(32)))
+    }
+
+    private fun buildPanel() {
+        panel.setBackgroundColor(0xFF0E1428.toInt())
+        panel.visibility = View.GONE
+        panel.isClickable = true
+        panel.isFocusable = true
+
+        val column = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(10))
+        }
+        val top = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(text(activity.getString(R.string.ha_panel_title), 18f, true), LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT).apply { marginEnd = dp(12) })
+        statusBar.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(0xFFB4C1DF.toInt())
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        top.addView(statusBar, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        val back = text(activity.getString(R.string.ha_back_to_standby), 15f, true).apply {
+            setPadding(dp(16), 0, dp(16), 0)
+            background = rounded(0x1FFFFFFF, 18f, 0x33FFFFFF)
+            setOnClickListener { closePanel() }
+        }
+        top.addView(back, LinearLayout.LayoutParams(WRAP_CONTENT, dp(36)).apply { marginStart = dp(10) })
+        column.addView(top, LinearLayout.LayoutParams(MATCH_PARENT, dp(40)))
+
+        grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        column.addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(4) })
+        panel.addView(column, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        buildButtons()
+    }
+
+    /** Lays the configured buttons out: 1 column for up to 3 buttons, 2 up to 8, otherwise 3. */
+    private fun buildButtons() {
+        grid.removeAllViews()
+        buttons.clear()
+        flashing.clear()
+        val list = dashboard.buttons
+        if (list.isEmpty()) {
+            grid.addView(text(activity.getString(R.string.ha_no_buttons), 16f).apply { setTextColor(0xFFB4C1DF.toInt()) },
+                LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            return
+        }
+        val cols = when {
+            list.size <= 3 -> 1
+            list.size <= 8 -> 2
+            else -> 3
+        }
+        val rows = (list.size + cols - 1) / cols
+        val size = if (rows <= 3) 22f else 18f
+        for (r in 0 until rows) {
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 0 until cols) {
+                val i = r * cols + c
+                val lp = LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply {
+                    if (c > 0) marginStart = dp(6)
+                    if (c < cols - 1) marginEnd = dp(6)
+                }
+                if (i >= list.size) {
+                    row.addView(View(activity), lp)
+                    continue
+                }
+                val b = list[i]
+                val btn = text(b.label, size, true).apply {
+                    background = rounded(COLOR_IDLE, 14f, 0x33FFFFFF)
+                    setOnClickListener { runButton(this, b) }
+                }
+                buttons += btn
+                row.addView(btn, lp)
+            }
+            grid.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(5) })
+        }
+    }
+
+    /** Highlights buttons whose entity is on / open / opening. */
+    private fun applyButtonStates() {
+        dashboard.buttons.forEachIndexed { i, b ->
+            val btn = buttons.getOrNull(i) ?: return@forEachIndexed
+            if (btn in flashing) return@forEachIndexed
+            val active = HaApi.isToggleable(b.entityId) && HaApi.isActiveState(lastStates[b.entityId]?.state)
+            btn.background = if (active) rounded(COLOR_ACTIVE, 14f, COLOR_ACTIVE_STROKE) else rounded(COLOR_IDLE, 14f, 0x33FFFFFF)
+        }
+    }
+
+    // ---- behaviour ----
+
+    private fun onConfigChanged() {
+        if (!config.hasToken) {
+            chip.visibility = View.GONE
+            chip.text = ""
+        } else if (resumed) {
+            refreshStatus()
+        }
+        if (panelOpen) refreshStatus()
+        updatePolling()
+    }
+
+    private fun updateCornerVisibility() {
+        val st = runCatching { MuseRoomsRuntime.state.value }.getOrNull()
+        val standby = st == null || st.effectiveStage == ScreenStage.STANDBY
+        corner.visibility = if (standby && !panelOpen && !covered) View.VISIBLE else View.GONE
+    }
+
+    fun openPanel() {
+        reloadDashboardIfChanged(force = HaDashboardReload.consumePending())
+        panel.visibility = View.VISIBLE
+        panel.bringToFront()
+        corner.visibility = View.GONE
+        dashboard.buttons.forEachIndexed { i, b -> buttons.getOrNull(i)?.let { it.text = b.label; it.alpha = 1f; it.isEnabled = true } }
+        statusBar.text = when {
+            !config.hasToken -> activity.getString(R.string.ha_no_token_hint)
+            dashboard.buttons.isEmpty() -> activity.getString(R.string.ha_no_buttons)
+            else -> activity.getString(R.string.ha_loading)
+        }
+        refreshStatus()
+        armAutoClose()
+        updatePolling()
+    }
+
+    fun closePanel() {
+        if (!panelOpen) return
+        panel.visibility = View.GONE
+        main.removeCallbacks(autoClose)
+        updateCornerVisibility()
+        updatePolling()
+    }
+
+    private fun armAutoClose() {
+        main.removeCallbacks(autoClose)
+        main.postDelayed(autoClose, IDLE_CLOSE_MS)
+    }
+
+    private fun updatePolling() {
+        val want = resumed && config.hasToken
+        if (want && !polling) {
+            polling = true
+            main.removeCallbacks(pollTick)
+            main.post(pollTick)
+        } else if (!want && polling) {
+            stopPolling()
+        }
+    }
+
+    private fun stopPolling() {
+        polling = false
+        main.removeCallbacks(pollTick)
+    }
+
+    private fun refreshStatus(after: (() -> Unit)? = null) {
+        if (!config.hasToken || statusInFlight) { after?.invoke(); return }
+        val base = config.url
+        val token = config.token
+        val cfg = dashboard
+        statusInFlight = true
+        io.execute {
+            val res = HaApi.getStates(base, token)
+            val states = if (res.ok) HaApi.parseStates(res.body) else emptyList()
+            val line = if (res.ok) HaStatus.line(states, cfg) else ""
+            main.post {
+                statusInFlight = false
+                if (!res.ok) {
+                    if (panelOpen) statusBar.text = HaTexts.message(activity, res)
+                    chip.visibility = View.GONE
+                    after?.invoke()
+                    return@post
+                }
+                lastStates = states.associateBy { it.entityId }
+                applyButtonStates()
+                if (panelOpen && dashboard.buttons.isNotEmpty()) {
+                    statusBar.text = line.ifEmpty { activity.getString(R.string.ha_connected_no_status) }
+                }
+                chip.text = line
+                chip.visibility = if (line.isEmpty()) View.GONE else View.VISIBLE
+                after?.invoke()
+            }
+        }
+    }
+
+    private fun runButton(btn: TextView, b: HaButton) {
+        armAutoClose()
+        if (!btn.isEnabled) return
+        if (!config.hasToken) {
+            flash(btn, b, "✕ " + activity.getString(R.string.ha_no_token_short), 0xFF5A2330.toInt())
+            statusBar.text = activity.getString(R.string.ha_no_token_hint)
+            return
+        }
+        btn.isEnabled = false
+        btn.text = b.label + " …"
+        val base = config.url
+        val token = config.token
+        val before = lastStates[b.entityId]?.state
+        io.execute {
+            val res = HaApi.callButton(base, token, b.entityId, b.action)
+            main.post {
+                btn.isEnabled = true
+                if (res.ok) {
+                    flash(btn, b, "✓ " + b.label, 0xFF1F5A3A.toInt())
+                    if (config.ttsEnabled) speakResult(b, before)
+                    if (HaApi.isToggleable(b.entityId)) {
+                        main.postDelayed({ if (panelOpen) refreshStatus() }, 700)
+                    } else {
+                        main.postDelayed({ if (panelOpen) refreshStatus() }, 1500)
+                    }
+                } else {
+                    flash(btn, b, "✕ " + HaTexts.message(activity, res), 0xFF5A2330.toInt())
+                }
+            }
+        }
+    }
+
+    /** Says [HaButton.spoken], or [HaButton.spokenOff] when a toggle ended up off / closed. */
+    private fun speakResult(b: HaButton, before: String?) {
+        val turnedOff = when (b.action) {
+            "turn_off", "close" -> true
+            "turn_on", "open" -> false
+            else -> HaApi.isToggleable(b.entityId) && HaApi.isActiveState(before)
+        }
+        val said = if (turnedOff && b.spokenOff.isNotBlank()) b.spokenOff else b.spoken
+        if (said.isBlank()) return
+        val v = voice ?: HaVoice(activity).also { voice = it }
+        v.speak(said)
+    }
+
+    private fun flash(btn: TextView, b: HaButton, label: String, color: Int) {
+        flashing += btn
+        btn.text = label
+        btn.background = rounded(color, 14f, 0x33FFFFFF)
+        main.postDelayed({
+            flashing -= btn
+            btn.text = b.label
+            applyButtonStates()
+        }, 1800)
+    }
+
+    companion object {
+        const val IDLE_CLOSE_MS = 60_000L
+        const val POLL_MS = 60_000L
+        private const val COLOR_IDLE = 0xFF1E2A4A.toInt()
+        private const val COLOR_ACTIVE = 0xFF2F6DB5.toInt()
+        private const val COLOR_ACTIVE_STROKE = 0xFF9CC7FF.toInt()
+    }
+}

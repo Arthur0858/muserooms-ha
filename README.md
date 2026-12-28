@@ -1,0 +1,204 @@
+# MuseRooms HA
+
+**English** · [繁體中文](#繁體中文)
+
+MuseRooms HA is a fork of [muserooms/android](https://github.com/muserooms/android) that adds a local
+Home Assistant control panel and a live status strip to the MuseRooms standby screen.
+
+It is an independent project and is not affiliated with or endorsed by the upstream authors.
+Licensed under the MIT License (see [LICENSE](LICENSE)); the upstream copyright notices are kept.
+
+## What this fork adds
+
+- **Home Assistant control panel**: a "Home control" pill in the lower-right corner of the standby
+  screen opens a full-screen panel of buttons. The panel closes by itself after 60 seconds idle, or
+  with Back / "Back to standby".
+- **Multi-domain entities**: buttons can call
+  - `script.*` and `scene.*` → `turn_on`
+  - `switch.*`, `light.*`, `input_boolean.*`, `fan.*` → `toggle` by default, or `turn_on` / `turn_off`
+  - `cover.*` → `toggle` by default, or `open` / `close`
+
+  Buttons whose entity is `on`, `open` or `opening` are highlighted, refreshed when the panel opens
+  and after each press.
+- **Live status strip**: appliance states and temperature / humidity sensors next to the pill and in
+  the panel. Raw states can be renamed (`state_labels`), idle appliances can be hidden, and
+  temperature + humidity sensors of the same room are merged into one chip such as
+  `Living room 24.5°C 58%`. Sensors whose name contains words like `battery` or `cpu` are skipped.
+- **JSON dashboard config**: buttons, appliances and status rules live in
+  `files/ha/dashboard.json` inside the app's private storage, so changing them needs no rebuild.
+  If the file is missing or invalid, the panel simply shows no buttons.
+- **Voice feedback**: an optional spoken confirmation after each press, using the system language.
+- **Settings**: HA URL, long-lived access token (masked), a **Test** button that checks the
+  connection and shows the entity count, voice feedback on/off, and a dashboard reload.
+- **Day/night standby rooms**: the standby background is the MuseRooms scene. A day scene and a
+  night scene can be set through the upstream scene feature (`display.set_scene`, see
+  [docs/rooms.md](docs/rooms.md)); the night version is shown at night.
+
+The app ID is `io.github.arthur0858.museroomsha`, so it installs alongside upstream
+`io.github.muserooms`.
+
+## Quick start
+
+1. **Install the APK** on an Android 11+ device (tested upstream on an Echo Show 5 with LineageOS):
+
+   ```sh
+   adb install muserooms-ha-public-debug.apk
+   ```
+
+   Upstream setup (pairing with Muse, kiosk mode) is described in [docs/install.md](docs/install.md).
+   The HA panel works without pairing.
+
+2. **Create a Long-Lived Access Token** in Home Assistant: open your profile → *Security* →
+   *Long-lived access tokens* → *Create token*. Copy it once; it is not shown again.
+
+3. **Configure HA in the app**: open Settings → *Home Assistant* and set
+   - *HA URL* (default `http://homeassistant.local:8123`; a LAN address such as
+     `http://192.168.1.10:8123` also works),
+   - *HA long-lived access token*,
+   - then tap *Test* on *HA connection test*.
+
+   Or from a computer (the token is not echoed back):
+
+   ```sh
+   adb shell am broadcast -a io.github.muserooms.ACTION_SET_HA_CONFIG \
+     -n io.github.arthur0858.museroomsha/io.github.muserooms.service.AdminCommandReceiver \
+     --es url http://homeassistant.local:8123 --es token YOUR_TOKEN --ez tts true
+   ```
+
+4. **Push `dashboard.json`**. Start from [examples/dashboard.example.json](examples/dashboard.example.json)
+   and edit the labels and entity IDs:
+
+   ```sh
+   adb push examples/dashboard.example.json /data/local/tmp/dashboard.json
+   adb shell "cat /data/local/tmp/dashboard.json | run-as io.github.arthur0858.museroomsha sh -c 'mkdir -p files/ha && cat > files/ha/dashboard.json'"
+   adb shell am broadcast -a io.github.muserooms.ACTION_RELOAD_HA_DASHBOARD \
+     -n io.github.arthur0858.museroomsha/io.github.muserooms.service.AdminCommandReceiver
+   ```
+
+   The running screen reloads the file at once. It is also re-read on resume and when the panel
+   opens if the file changed, and Settings → *HA dashboard config* → *Reload* does the same.
+   (`run-as` works with debug builds.)
+
+5. **Optional day/night room backgrounds**: set a day scene and a night scene with the upstream
+   scene feature described in [docs/rooms.md](docs/rooms.md).
+
+### dashboard.json fields
+
+| Field | Meaning |
+| --- | --- |
+| `buttons` | `{ "label", "entity_id", "action"?, "spoken"?, "spoken_off"? }`. `action`: `auto` (default), `turn_on`, `turn_off`, `toggle`, `open`, `close`. `spoken_off` is said when a toggle ends up off/closed. |
+| `appliances` | `{ "entity_id", "label", "hide_when_idle"? }` status sensors for the strip. |
+| `state_labels` | Raw state (lowercase) → text shown, e.g. `"running": "Running"`. |
+| `idle_states` | Raw states treated as idle. Default `power_off`, `off`, `idle`, `standby`, `none`. |
+| `all_idle_label` | Shown instead of the appliances when all of them are idle and hidden. Empty = show nothing. |
+| `exclude_sensors` | Case-insensitive substrings that keep a sensor out of the climate chips. Default `battery`, `thermal`, `cpu`, `soc`. |
+| `group_climate_by_room` | Merge temperature and humidity with the same room name. Default `true`. |
+| `max_climate_rooms` | Maximum climate chips. Default `6`. |
+
+The HA token is stored only in the app's private preferences and is never written to the dashboard
+file or logs.
+
+## Build
+
+```sh
+./gradlew testDebugUnitTest assembleDebug
+```
+
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+
+---
+
+# 繁體中文
+
+MuseRooms HA 是 [muserooms/android](https://github.com/muserooms/android) 的分支，在 MuseRooms
+待機畫面加上本機 Home Assistant 控制面板與即時狀態列。
+
+本專案為獨立分支，與上游作者沒有隸屬或背書關係。採用 MIT 授權（見 [LICENSE](LICENSE)），並保留上游的著作權聲明。
+
+## 本分支新增功能
+
+- **Home Assistant 控制面板**：待機畫面右下角的「家庭控制」按鈕會開啟全螢幕按鈕面板；閒置 60 秒自動關閉，也可按返回鍵或「返回待機」。
+- **多種實體類型**：
+  - `script.*`、`scene.*` → `turn_on`
+  - `switch.*`、`light.*`、`input_boolean.*`、`fan.*` → 預設 `toggle`，也可指定 `turn_on` / `turn_off`
+  - `cover.*` → 預設 `toggle`，也可指定 `open` / `close`
+
+  實體狀態為 `on`、`open`、`opening` 的按鈕會以亮色標示；開啟面板與每次按下後都會更新。
+- **即時狀態列**：在按鈕旁與面板上方顯示家電狀態與溫濕度。可用 `state_labels` 把原始狀態換成中文，
+  待機中的家電可隱藏，同一房間的溫度與濕度會合併成「客廳 24.5°C 58%」這樣的一格；名稱含
+  `battery`、`cpu`、`電池` 等字樣的感測器會略過。
+- **JSON 面板設定檔**：按鈕、家電與狀態規則放在 App 私有儲存空間的 `files/ha/dashboard.json`，
+  修改後不必重新編譯。檔案不存在或格式錯誤時，面板不會顯示按鈕。
+- **語音回饋**：按下成功後可選擇用語音確認，語言跟隨系統。
+- **設定頁**：HA 網址、長期存取權杖（遮蔽顯示）、「測試」連線並顯示實體數量、語音回饋開關、重新載入面板設定。
+- **日／夜待機房間**：待機背景就是 MuseRooms 的場景，可用上游場景功能（`display.set_scene`，見
+  [docs/rooms.md](docs/rooms.md)）分別設定白天與夜間場景，夜間會顯示夜間版本。
+
+App ID 為 `io.github.arthur0858.museroomsha`，可與上游 `io.github.muserooms` 並存安裝。
+
+## 快速開始
+
+1. **安裝 APK**（Android 11 以上）：
+
+   ```sh
+   adb install muserooms-ha-public-debug.apk
+   ```
+
+   與 Muse 配對、Kiosk 模式等上游設定請見 [docs/install.md](docs/install.md)；HA 面板不需配對也能使用。
+
+2. **建立長期存取權杖**：在 Home Assistant 開啟個人資料 →「安全性」→「長期存取權杖」→「建立權杖」。
+   權杖只會顯示一次，請立即複製。
+
+3. **在 App 內設定 HA**：開啟設定 →「家庭 HA」，填入
+   - 「HA 網址」（預設 `http://homeassistant.local:8123`，也可填區網位址如 `http://192.168.1.10:8123`）
+   - 「HA 長期存取權杖」
+   - 然後在「HA 連線測試」按「測試」。
+
+   也可以從電腦設定（不會回顯權杖）：
+
+   ```sh
+   adb shell am broadcast -a io.github.muserooms.ACTION_SET_HA_CONFIG \
+     -n io.github.arthur0858.museroomsha/io.github.muserooms.service.AdminCommandReceiver \
+     --es url http://homeassistant.local:8123 --es token YOUR_TOKEN --ez tts true
+   ```
+
+4. **放入 `dashboard.json`**：以 [examples/dashboard.example.json](examples/dashboard.example.json) 為範本修改標籤與實體 ID：
+
+   ```sh
+   adb push examples/dashboard.example.json /data/local/tmp/dashboard.json
+   adb shell "cat /data/local/tmp/dashboard.json | run-as io.github.arthur0858.museroomsha sh -c 'mkdir -p files/ha && cat > files/ha/dashboard.json'"
+   adb shell am broadcast -a io.github.muserooms.ACTION_RELOAD_HA_DASHBOARD \
+     -n io.github.arthur0858.museroomsha/io.github.muserooms.service.AdminCommandReceiver
+   ```
+
+   執行中的畫面會立刻重新載入；檔案有變動時，回到前景或開啟面板也會重新讀取，設定頁的
+   「HA 面板設定檔」→「重新載入」也有同樣效果。（`run-as` 適用於 debug 版。）
+
+5. **日／夜房間背景（選用）**：依 [docs/rooms.md](docs/rooms.md) 的上游場景功能設定白天與夜間場景。
+
+### dashboard.json 欄位
+
+| 欄位 | 說明 |
+| --- | --- |
+| `buttons` | `{ "label", "entity_id", "action"?, "spoken"?, "spoken_off"? }`。`action` 可為 `auto`（預設）、`turn_on`、`turn_off`、`toggle`、`open`、`close`。切換後變成關閉／關上時，若有 `spoken_off` 就改念它。 |
+| `appliances` | `{ "entity_id", "label", "hide_when_idle"? }`，狀態列要顯示的家電狀態感測器。 |
+| `state_labels` | 原始狀態（小寫）→ 顯示文字，例如 `"running": "運轉中"`。 |
+| `idle_states` | 視為待機的原始狀態，預設 `power_off`、`off`、`idle`、`standby`、`none`。 |
+| `all_idle_label` | 所有家電都待機且設定隱藏時，改顯示這段文字；留空則不顯示。 |
+| `exclude_sensors` | 不分大小寫的子字串，符合的感測器不會出現在溫濕度格。預設 `battery`、`thermal`、`cpu`、`soc`、`電池`。 |
+| `group_climate_by_room` | 同一房間的溫度與濕度合併顯示，預設 `true`。 |
+| `max_climate_rooms` | 溫濕度格最多顯示幾個房間，預設 `6`。 |
+
+HA 權杖只存在 App 私有偏好設定中，不會寫入面板設定檔或記錄檔。
+
+## 建置
+
+```sh
+./gradlew testDebugUnitTest assembleDebug
+```
+
+Debug APK 會產生在 `app/build/outputs/apk/debug/app-debug.apk`。
+
+## Upstream documentation / 上游文件
+
+See [docs/README.md](docs/README.md) and the original README ([docs/upstream-README.md](docs/upstream-README.md)).

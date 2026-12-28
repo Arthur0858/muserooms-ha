@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home Assistant panel (local HA module) -->
+    <string name="ha_panel_title">家庭控制</string>
+    <string name="ha_back_to_standby">返回待機</string>
+    <string name="ha_loading">讀取 HA 狀態…</string>
+    <string name="ha_connected_no_status">HA 已連線，目前沒有可顯示的狀態</string>
+    <string name="ha_no_buttons">尚未設定按鈕，請將 dashboard.json 放到本 App 的 files/ha/</string>
+    <string name="ha_no_token_hint">尚未設定 HA 權杖（可在設定或用 ADB 設定）</string>
+    <string name="ha_no_token_short">未設定權杖</string>
+    <string name="ha_settings_section">家庭 HA</string>
+    <string name="ha_settings_url">HA 網址</string>
+    <string name="ha_settings_token">HA 長期存取權杖</string>
+    <string name="ha_settings_tts">HA 操作語音回饋</string>
+    <string name="ha_settings_test">HA 連線測試</string>
+    <string name="ha_settings_dashboard">HA 面板設定檔</string>
+    <string name="ha_dashboard_summary">%1$d 顆按鈕、%2$d 台家電（files/ha/dashboard.json）</string>
+    <string name="ha_dashboard_missing">尚無 dashboard.json（files/ha/dashboard.json）</string>
+    <string name="ha_action_test">測試</string>
+    <string name="ha_action_reload">重新載入</string>
+    <string name="ha_save">儲存</string>
+    <string name="ha_cancel">取消</string>
+    <string name="ha_clear">清除</string>
+    <string name="ha_url_invalid">網址格式不正確</string>
+    <string name="ha_token_hint_replace">已設定，輸入新權杖可取代</string>
+    <string name="ha_token_hint_paste">貼上 HA 長期存取權杖</string>
+    <string name="ha_token_unset">未設定</string>
+    <string name="ha_token_set">已設定（%1$d 字元）</string>
+    <string name="ha_test_running">測試中…</string>
+    <string name="ha_test_no_token">請先設定 HA 權杖</string>
+    <string name="ha_test_ok">已連線 HA：%1$d 個實體</string>
+    <string name="ha_test_failed">HA 連線失敗：%1$s</string>
+    <string name="ha_dashboard_reloaded">已重新載入面板：%1$d 顆按鈕、%2$d 台家電</string>
+    <string name="ha_msg_ok">OK</string>
+    <string name="ha_msg_no_token">尚未設定 HA 權杖</string>
+    <string name="ha_msg_auth">HA 權杖無效</string>
+    <string name="ha_msg_not_found">HA 找不到此項目</string>
+    <string name="ha_msg_offline">無法連線 HA</string>
+    <string name="ha_msg_failed">HA 請求失敗</string>
+    <string name="ha_msg_http">HA 錯誤 %1$d</string>
+    <string name="ha_msg_unsupported">不支援的實體或動作</string>
+</resources>

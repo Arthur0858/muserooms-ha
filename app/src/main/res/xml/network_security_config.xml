@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A local Home Assistant is usually plain HTTP (homeassistant.local, a LAN address or the loopback
+     address), so cleartext is allowed; HTTPS servers keep working as usual. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -1,0 +1,70 @@
+{
+  "buttons": [
+    {
+      "label": "Living room lamp",
+      "entity_id": "light.living_room",
+      "action": "toggle",
+      "spoken": "Lamp switched"
+    },
+    {
+      "label": "Coffee maker",
+      "entity_id": "switch.coffee_maker",
+      "action": "toggle",
+      "spoken": "Coffee maker switched"
+    },
+    {
+      "label": "Open curtain",
+      "entity_id": "cover.living_room_curtain",
+      "action": "open",
+      "spoken": "Opening the curtain"
+    },
+    {
+      "label": "Close curtain",
+      "entity_id": "cover.living_room_curtain",
+      "action": "close",
+      "spoken": "Closing the curtain"
+    },
+    {
+      "label": "Movie night",
+      "entity_id": "scene.movie_night",
+      "spoken": "Movie night"
+    }
+  ],
+  "appliances": [
+    {
+      "entity_id": "sensor.washer_status",
+      "label": "Washer",
+      "hide_when_idle": true
+    }
+  ],
+  "state_labels": {
+    "power_off": "Standby",
+    "off": "Off",
+    "idle": "Idle",
+    "standby": "Standby",
+    "running": "Running",
+    "washing": "Washing",
+    "drying": "Drying",
+    "paused": "Paused",
+    "finished": "Finished",
+    "on": "On",
+    "open": "Open",
+    "closed": "Closed"
+  },
+  "idle_states": [
+    "power_off",
+    "off",
+    "idle",
+    "standby",
+    "none"
+  ],
+  "all_idle_label": "Appliances idle",
+  "exclude_sensors": [
+    "battery",
+    "thermal",
+    "cpu",
+    "soc"
+  ],
+  "group_climate_by_room": true,
+  "max_climate_rooms": 6
+}
