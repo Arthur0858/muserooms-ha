@@ -65,8 +65,14 @@ class HaOverlay(private val activity: Activity) {
         override fun run() {
             reloadDashboardIfChanged()
             refreshStatus()
-            main.postDelayed(this, POLL_MS)
+            scheduleNextPoll()
         }
+    }
+
+    /** Next poll after the normal interval, or sooner with exponential backoff while HA is unreachable. */
+    private fun scheduleNextPoll() {
+        main.removeCallbacks(pollTick)
+        if (polling) main.postDelayed(pollTick, backoff.nextDelayMs())
     }
     private val stageTick = object : Runnable {
         override fun run() {
@@ -75,10 +81,12 @@ class HaOverlay(private val activity: Activity) {
         }
     }
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-        main.post { onConfigChanged() }
+        main.post { backoff.reset(); onConfigChanged() }
     }
     private val reloadListener: () -> Unit = { main.post { reloadDashboard(force = true) } }
     private val alerts = HaApplianceAlertTracker()
+    private val backoff = HaReconnectBackoff(baseMs = POLL_MS, maxMs = POLL_MS)
+    private var guardInFlight = false
     private var shiftStep = 0
     private var lastShiftMinute = -1L
 
@@ -369,6 +377,8 @@ class HaOverlay(private val activity: Activity) {
             val line = if (res.ok) HaStatus.line(states, cfg) else ""
             main.post {
                 statusInFlight = false
+                if (res.ok) backoff.onSuccess() else backoff.onFailure(HaErrorClassifier.isTransient(res.message))
+                scheduleNextPoll()
                 if (!res.ok) {
                     if (panelOpen) statusBar.text = HaTexts.message(activity, res)
                     chip.visibility = View.GONE
@@ -384,8 +394,20 @@ class HaOverlay(private val activity: Activity) {
                 chip.visibility = if (line.isEmpty()) View.GONE else View.VISIBLE
                 announceFinished(states, cfg)
                 applyBurnInShift()
+                runBatteryGuard(base, token, cfg.batteryGuard, lastStates)
                 after?.invoke()
             }
+        }
+    }
+
+    /** Optional charging protection: switches the configured plug when the battery leaves [low, high]. */
+    private fun runBatteryGuard(base: String, token: String, guard: HaBatteryGuardConfig, states: Map<String, HaEntity>) {
+        if (!guard.active || guardInFlight) return
+        val action = HaBatteryGuard.serviceAction(HaBatteryGuard.decide(guard, states)) ?: return
+        guardInFlight = true
+        io.execute {
+            HaApi.callButton(base, token, guard.plugEntity, action)
+            main.post { guardInFlight = false }
         }
     }
 

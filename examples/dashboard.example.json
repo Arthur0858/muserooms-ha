@@ -75,5 +75,12 @@
     "complete",
     "done"
   ],
-  "quiet_hours": "23:00-06:00"
+  "quiet_hours": "23:00-06:00",
+  "battery_guard": {
+    "enabled": false,
+    "battery_entity": "sensor.tablet_battery_level",
+    "plug_entity": "switch.charger_plug",
+    "low": 35,
+    "high": 80
+  }
 }

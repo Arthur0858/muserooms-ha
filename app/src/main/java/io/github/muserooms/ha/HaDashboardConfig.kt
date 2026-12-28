@@ -43,6 +43,8 @@ data class HaDashboardConfig(
     val announceStates: Set<String> = DEFAULT_ANNOUNCE_STATES,
     /** Optional "HH:MM-HH:MM" (may wrap past midnight) during which finish announcements stay silent. */
     val quietHours: String = "",
+    /** Optional charging protection for the device running this screen (disabled by default). */
+    val batteryGuard: HaBatteryGuardConfig = HaBatteryGuardConfig(),
 ) {
     /** A copy of this dashboard with [buttons] replaced (used by the in-app button picker). */
     fun withButtons(buttons: List<HaButton>): HaDashboardConfig = copy(buttons = buttons)
@@ -118,6 +120,22 @@ data class HaDashboardConfig(
                 announceStates = stringList(root.optJSONArray("announce_states"))
                     ?.map { it.lowercase() }?.filter { it.isNotEmpty() }?.toSet() ?: DEFAULT_ANNOUNCE_STATES,
                 quietHours = root.optString("quiet_hours").trim().let { if (HaQuietHours.parse(it) != null) it else "" },
+                batteryGuard = parseBatteryGuard(root.optJSONObject("battery_guard")),
+            )
+        }
+
+        /** Parses the optional "battery_guard" object; missing or invalid values give the disabled default. */
+        fun parseBatteryGuard(o: JSONObject?): HaBatteryGuardConfig {
+            if (o == null) return HaBatteryGuardConfig()
+            val low = o.optInt("low", 35)
+            val high = o.optInt("high", 80)
+            val sane = low in 1..99 && high in 1..100 && low < high
+            return HaBatteryGuardConfig(
+                enabled = o.optBoolean("enabled", false),
+                batteryEntity = o.optString("battery_entity").trim(),
+                plugEntity = o.optString("plug_entity").trim(),
+                low = if (sane) low else 35,
+                high = if (sane) high else 80,
             )
         }
 

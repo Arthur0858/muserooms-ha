@@ -105,6 +105,23 @@ clock_scale (0.8 to 1.6, default 1.0) enlarges the standby clock; its box grows 
 date moves down so nothing is clipped. With burn_in_shift (default true), the clock and the HA
 status strip move by a few pixels once a minute to reduce burn-in on screens that stay on all day.
 
+### Connection errors and automatic reconnect
+
+When Home Assistant cannot be reached, the panel says why: the token was rejected (401/403), the
+request timed out, the host name could not be found, the connection was refused (check address and
+port), the TLS/SSL handshake failed, plain HTTP is blocked for that address, or the address is not a
+Home Assistant server. While the failure is temporary, the status is polled again sooner and the
+delay doubles after each failure (5 s, 10 s, 20 s, 40 s, up to the normal 60 s), so the screen
+recovers quickly once HA is back. A rejected token keeps the normal interval.
+
+### Optional charging protection (battery guard)
+
+dashboard.json may contain a battery_guard object: enabled (default false), battery_entity (a
+sensor with the battery percentage of the device showing this screen), plug_entity (the switch.*
+smart plug powering its charger), low (default 35) and high (default 80). When enabled, the plug is
+turned on while the battery is below low and turned off while it is above high; between the two
+nothing changes. Missing or unavailable states never switch the plug.
+
 ### Updates
 
 This edition does not check the upstream muserooms/android releases, so it never offers an
@@ -127,6 +144,7 @@ upstream APK that would replace it. Install new versions of this edition from it
 | announce_on_finish | Speak when an appliance finishes. Default true. |
 | announce_states | Raw states counted as finished. Default finished, complete, done. |
 | quiet_hours | "HH:MM-HH:MM" (may cross midnight) with no finish announcements. Optional. |
+| battery_guard | Optional charging protection: { enabled, battery_entity, plug_entity, low, high }. Default disabled. |
 
 The HA token is stored only in the app's private preferences and is never written to the dashboard
 file or logs.
@@ -228,6 +246,19 @@ dashboard.json 裡已有的按鈕會預先勾選。按「儲存」後，取消�
 clock_scale（0.8 到 1.6，預設 1.0）可放大待幾時鐘；時鐘框會一起放大，日期往下移，不會被裁切。
 burn_in_shift（預設 true）開啟時，時鐘與 HA 狀態列每分鐘移動幾個像素，降低長時間顯示造成的烙印。
 
+### 連線錯誤與自動重連
+
+無法連上 Home Assistant 時，面板會說明原因：權杖被拒（401/403）、連線逾時、找不到主機名稱、連線被拒（請檢查位址與連接埠）、
+TLS/SSL 交握失敗、該位址不允許明文 HTTP，或該位址不是 Home Assistant 伺服器。若是暫時性失敗，會提早再次輪詢，
+每次失敗後等待時間加倍（5 秒、10 秒、20 秒、40 秒，最多回到原本的 60 秒），HA 恢復後畫面能很快重新連上。
+權杖被拒時維持原本的輪詢間隔。
+
+### 可選的充電保護（電池保護）
+
+dashboard.json 可加入 battery_guard 物件：enabled（預設 false）、battery_entity（顯示本畫面裝置的電池百分比感測器）、
+plug_entity（供電給充電器的 switch.* 智慧插座）、low（預設 35）、high（預設 80）。啟用後，電量低於 low 時開啟插座，
+高於 high 時關閉插座；介於兩者之間不動作。狀態缺少或無法取得時不會切換插座。
+
 ### 更新
 
 本版本不會檢查上游 muserooms/android 的發行版，因此不會提示安裝會取代本版本的上游 APK。
@@ -250,6 +281,7 @@ burn_in_shift（預設 true）開啟時，時鐘與 HA 狀態列每分鐘移動�
 | announce_on_finish | 家電完成時語音提醒，預設 true。 |
 | announce_states | 視為完成的原始狀態，預設 finished、complete、done。 |
 | quiet_hours | "HH:MM-HH:MM"（可跨午夜），此時段內不播報完成提醒。選填。 |
+| battery_guard | 可選的充電保護：{ enabled, battery_entity, plug_entity, low, high }。預設停用。 |
 
 HA 權杖只存在 App 私有偏好設定中，不會寫入面板設定檔或記錄檔。
 

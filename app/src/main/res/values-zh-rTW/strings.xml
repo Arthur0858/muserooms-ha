@@ -36,6 +36,13 @@
     <string name="ha_msg_auth">HA 權杖無效</string>
     <string name="ha_msg_not_found">HA 找不到此項目</string>
     <string name="ha_msg_offline">無法連線 HA</string>
+    <string name="ha_msg_timeout">HA 連線逾時</string>
+    <string name="ha_msg_host_not_found">找不到 HA 主機，請檢查位址</string>
+    <string name="ha_msg_refused">HA 拒絕連線，請檢查位址與連接埠</string>
+    <string name="ha_msg_ssl">HA 安全連線（TLS）失敗</string>
+    <string name="ha_msg_cleartext">此 HA 位址不允許明文 HTTP，請改用 HTTPS</string>
+    <string name="ha_msg_bad_url">HA 位址格式不正確</string>
+    <string name="ha_msg_protocol">此位址不是 Home Assistant 伺服器</string>
     <string name="ha_msg_failed">HA 請求失敗</string>
     <string name="ha_msg_http">HA 錯誤 %1$d</string>
     <string name="ha_msg_unsupported">不支援的實體或動作</string>

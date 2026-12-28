@@ -364,6 +364,13 @@
     <string name="ha_msg_auth">HA token invalid</string>
     <string name="ha_msg_not_found">HA could not find this item</string>
     <string name="ha_msg_offline">Cannot reach HA</string>
+    <string name="ha_msg_timeout">HA timed out</string>
+    <string name="ha_msg_host_not_found">HA host not found; check the address</string>
+    <string name="ha_msg_refused">HA refused the connection; check the address and port</string>
+    <string name="ha_msg_ssl">HA secure connection (TLS) failed</string>
+    <string name="ha_msg_cleartext">Plain HTTP to this HA address is blocked; use HTTPS</string>
+    <string name="ha_msg_bad_url">HA address is not valid</string>
+    <string name="ha_msg_protocol">Not a Home Assistant server at this address</string>
     <string name="ha_msg_failed">HA request failed</string>
     <string name="ha_msg_http">HA error %1$d</string>
     <string name="ha_msg_unsupported">Unsupported entity or action</string>

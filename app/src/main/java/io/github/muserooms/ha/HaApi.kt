@@ -30,6 +30,13 @@ object HaApi {
     const val MSG_FAILED = "failed"
     const val MSG_HTTP = "http"
     const val MSG_UNSUPPORTED = "unsupported"
+    const val MSG_TIMEOUT = "timeout"
+    const val MSG_HOST_NOT_FOUND = "host_not_found"
+    const val MSG_REFUSED = "refused"
+    const val MSG_SSL = "ssl"
+    const val MSG_CLEARTEXT = "cleartext"
+    const val MSG_BAD_URL = "bad_url"
+    const val MSG_PROTOCOL = "protocol"
 
     val TOGGLE_DOMAINS = setOf("switch", "light", "input_boolean", "fan")
     val SUPPORTED_DOMAINS = TOGGLE_DOMAINS + setOf("script", "scene", "cover")
@@ -116,9 +123,9 @@ object HaApi {
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             HaResult(code in 200..299, code, text, describe(code))
         } catch (e: IOException) {
-            HaResult(false, 0, "", MSG_OFFLINE)
+            HaResult(false, 0, "", HaErrorClassifier.classify(e))
         } catch (e: Exception) {
-            HaResult(false, 0, "", MSG_FAILED)
+            HaResult(false, 0, "", HaErrorClassifier.classify(e))
         } finally {
             conn?.disconnect()
         }
