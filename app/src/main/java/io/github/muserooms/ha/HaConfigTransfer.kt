@@ -50,6 +50,9 @@ object HaConfigTransfer {
         "announce_states",
         "quiet_hours",
         "battery_guard",
+        "room_order",
+        "room_aliases",
+        "climate_sensors",
     )
 
     private val SECRET_KEY_PARTS = listOf(
@@ -110,6 +113,7 @@ object HaConfigTransfer {
                 if (b.action != "auto") put("action", b.action)
                 if (b.spoken.isNotEmpty()) put("spoken", b.spoken)
                 if (b.spokenOff.isNotEmpty()) put("spoken_off", b.spokenOff)
+                if (b.stateEntity.isNotEmpty()) put("state_entity", b.stateEntity)
             })
         })
         root.put("appliances", JSONArray().apply {
@@ -130,6 +134,13 @@ object HaConfigTransfer {
         root.put("announce_on_finish", config.announceOnFinish)
         root.put("announce_states", JSONArray(config.announceStates.toList()))
         if (config.quietHours.isNotBlank()) root.put("quiet_hours", config.quietHours) else root.remove("quiet_hours")
+        if (config.roomOrder.isNotEmpty()) root.put("room_order", JSONArray(config.roomOrder)) else root.remove("room_order")
+        if (config.roomAliases.isNotEmpty()) {
+            root.put("room_aliases", JSONObject().apply { for ((k, v) in config.roomAliases) put(k, v) })
+        } else {
+            root.remove("room_aliases")
+        }
+        if (config.climateSensors.isNotEmpty()) root.put("climate_sensors", JSONArray(config.climateSensors)) else root.remove("climate_sensors")
         val bg = config.batteryGuard
         if (bg.enabled || bg.batteryEntity.isNotEmpty() || bg.plugEntity.isNotEmpty() || root.has("battery_guard")) {
             val bgObj = root.optJSONObject("battery_guard") ?: JSONObject()
@@ -227,6 +238,14 @@ object HaConfigTransfer {
                 val entity = (o.opt("entity_id") as? String)?.trim().orEmpty()
                 if (label.isEmpty()) return "buttons[$i].label is required"
                 if (!isValidEntityId(entity)) return "buttons[$i].entity_id is invalid"
+                if (o.has("state_entity")) {
+                    val se = o.opt("state_entity")
+                    if (se !is String) return "buttons[$i].state_entity must be a string"
+                    val trimmed = se.trim()
+                    if (trimmed.isNotEmpty() && !isValidEntityId(trimmed)) {
+                        return "buttons[$i].state_entity is invalid"
+                    }
+                }
             }
         }
         if (root.has("appliances")) {
@@ -256,6 +275,24 @@ object HaConfigTransfer {
             val highVal = if (bg.has("high")) (bg.opt("high") as? Number)?.toInt() ?: return "battery_guard.high must be a number" else 80
             if (lowVal !in 1..99 || highVal !in 1..100 || lowVal >= highVal) {
                 return "battery_guard requires 1 <= low < high <= 100"
+            }
+        }
+        if (root.has("room_order")) {
+            val arr = root.optJSONArray("room_order") ?: return "room_order must be an array of strings"
+            for (i in 0 until arr.length()) {
+                if (arr.opt(i) !is String) return "room_order[$i] must be a string"
+            }
+        }
+        if (root.has("room_aliases")) {
+            val obj = root.optJSONObject("room_aliases") ?: return "room_aliases must be an object"
+            for (k in obj.keys()) {
+                if (obj.opt(k) !is String) return "room_aliases.$k must be a string"
+            }
+        }
+        if (root.has("climate_sensors")) {
+            val arr = root.optJSONArray("climate_sensors") ?: return "climate_sensors must be an array of strings"
+            for (i in 0 until arr.length()) {
+                if (arr.opt(i) !is String) return "climate_sensors[$i] must be a string"
             }
         }
         return null

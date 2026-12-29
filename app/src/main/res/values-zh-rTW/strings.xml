@@ -73,4 +73,5 @@
     <string name="ha_guard_plug_on">插座開</string>
     <string name="ha_guard_plug_off">插座關</string>
     <string name="ha_guard_plug_unknown">插座未知</string>
+    <string name="ha_sensor_offline">離線</string>
 </resources>

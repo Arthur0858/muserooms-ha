@@ -15,6 +15,8 @@ data class HaButton(
     val spoken: String = "",
     /** Said instead of [spoken] when a toggle ends up off / closed. */
     val spokenOff: String = "",
+    /** Optional HA entity ID whose state drives button highlight (e.g. for script/scene buttons). */
+    val stateEntity: String = "",
 ) {
     val domain: String get() = entityId.substringBefore('.', "")
 }
@@ -45,6 +47,12 @@ data class HaDashboardConfig(
     val quietHours: String = "",
     /** Optional charging protection for the device running this screen (disabled by default). */
     val batteryGuard: HaBatteryGuardConfig = HaBatteryGuardConfig(),
+    /** Preferred room display order (matched case-insensitively after trim). */
+    val roomOrder: List<String> = emptyList(),
+    /** Raw room name (case-insensitive) or entity ID -> display room name. */
+    val roomAliases: Map<String, String> = emptyMap(),
+    /** Optional whitelist of climate sensor entity IDs; empty keeps auto-detection. */
+    val climateSensors: List<String> = emptyList(),
 ) {
     /** A copy of this dashboard with [buttons] replaced (used by the in-app button picker). */
     fun withButtons(buttons: List<HaButton>): HaDashboardConfig = copy(buttons = buttons)
@@ -83,7 +91,14 @@ data class HaDashboardConfig(
                     if (!id.contains('.')) continue
                     val label = o.optString("label").trim().ifEmpty { id.substringAfter('.') }
                     val action = o.optString("action", "auto").trim().lowercase().let { if (it in ACTIONS) it else "auto" }
-                    buttons += HaButton(label, id, action, o.optString("spoken").trim(), o.optString("spoken_off").trim())
+                    buttons += HaButton(
+                        label = label,
+                        entityId = id,
+                        action = action,
+                        spoken = o.optString("spoken").trim(),
+                        spokenOff = o.optString("spoken_off").trim(),
+                        stateEntity = o.optString("state_entity").trim(),
+                    )
                 }
             }
             val appliances = mutableListOf<HaAppliance>()
@@ -105,6 +120,18 @@ data class HaDashboardConfig(
             }
             val idle = stringList(root.optJSONArray("idle_states"))?.map { it.lowercase() }?.toSet() ?: DEFAULT_IDLE_STATES
             val exclude = stringList(root.optJSONArray("exclude_sensors")) ?: DEFAULT_EXCLUDE_SENSORS
+            val roomOrder = stringList(root.optJSONArray("room_order"))?.filter { it.isNotEmpty() } ?: emptyList()
+            val roomAliases = LinkedHashMap<String, String>()
+            root.optJSONObject("room_aliases")?.let { o ->
+                for (k in o.keys()) {
+                    val v = o.opt(k)
+                    val key = k.trim().lowercase()
+                    if (v is String && key.isNotEmpty() && v.trim().isNotEmpty()) {
+                        roomAliases[key] = v.trim()
+                    }
+                }
+            }
+            val climateSensors = stringList(root.optJSONArray("climate_sensors"))?.filter { it.isNotEmpty() } ?: emptyList()
             return HaDashboardConfig(
                 buttons = buttons,
                 appliances = appliances,
@@ -121,6 +148,9 @@ data class HaDashboardConfig(
                     ?.map { it.lowercase() }?.filter { it.isNotEmpty() }?.toSet() ?: DEFAULT_ANNOUNCE_STATES,
                 quietHours = root.optString("quiet_hours").trim().let { if (HaQuietHours.parse(it) != null) it else "" },
                 batteryGuard = parseBatteryGuard(root.optJSONObject("battery_guard")),
+                roomOrder = roomOrder,
+                roomAliases = roomAliases,
+                climateSensors = climateSensors,
             )
         }
 
@@ -163,6 +193,7 @@ data class HaDashboardConfig(
                     if (b.action != "auto") put("action", b.action)
                     if (b.spoken.isNotEmpty()) put("spoken", b.spoken)
                     if (b.spokenOff.isNotEmpty()) put("spoken_off", b.spokenOff)
+                    if (b.stateEntity.isNotEmpty()) put("state_entity", b.stateEntity)
                 })
             })
             root.put("appliances", JSONArray().apply {
@@ -183,6 +214,13 @@ data class HaDashboardConfig(
             root.put("announce_on_finish", config.announceOnFinish)
             root.put("announce_states", JSONArray(config.announceStates.toList()))
             if (config.quietHours.isNotBlank()) root.put("quiet_hours", config.quietHours) else root.remove("quiet_hours")
+            if (config.roomOrder.isNotEmpty()) root.put("room_order", JSONArray(config.roomOrder)) else root.remove("room_order")
+            if (config.roomAliases.isNotEmpty()) {
+                root.put("room_aliases", JSONObject().apply { for ((k, v) in config.roomAliases) put(k, v) })
+            } else {
+                root.remove("room_aliases")
+            }
+            if (config.climateSensors.isNotEmpty()) root.put("climate_sensors", JSONArray(config.climateSensors)) else root.remove("climate_sensors")
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeText(root.toString(2) + "\n", Charsets.UTF_8)
             if (file.exists() && !file.delete()) return false

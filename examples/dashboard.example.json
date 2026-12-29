@@ -27,6 +27,7 @@
     {
       "label": "Movie night",
       "entity_id": "scene.movie_night",
+      "state_entity": "media_player.living_room_tv",
       "spoken": "Movie night"
     }
   ],
@@ -67,6 +68,15 @@
   ],
   "group_climate_by_room": true,
   "max_climate_rooms": 6,
+  "room_order": [
+    "Living room",
+    "Bedroom"
+  ],
+  "room_aliases": {
+    "living room": "Living room",
+    "sensor.bedroom_temperature": "Bedroom"
+  },
+  "climate_sensors": [],
   "clock_scale": 1.0,
   "burn_in_shift": true,
   "announce_on_finish": true,

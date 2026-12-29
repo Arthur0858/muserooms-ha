@@ -5,15 +5,23 @@ package io.github.muserooms.ha
  * optionally hidden while idle), then temperature / humidity sensors (optionally grouped by room).
  */
 object HaStatus {
+    const val DEFAULT_OFFLINE_LABEL = "offline"
     private val MISSING = setOf("", "unavailable", "unknown", "none")
+    private val OFFLINE_STATES = setOf("unavailable", "unknown")
 
     private fun usable(e: HaEntity) = e.state.trim().lowercase() !in MISSING
 
-    fun isTemperature(e: HaEntity) = e.entityId.startsWith("sensor.") && usable(e) &&
+    fun isOfflineState(state: String): Boolean = state.trim().lowercase() in OFFLINE_STATES
+
+    private fun isTemperatureSensor(e: HaEntity) = e.entityId.startsWith("sensor.") &&
         (e.deviceClass == "temperature" || (e.deviceClass.isEmpty() && e.unit in setOf("°C", "°F", "℃")))
 
-    fun isHumidity(e: HaEntity) = e.entityId.startsWith("sensor.") && usable(e) &&
+    private fun isHumiditySensor(e: HaEntity) = e.entityId.startsWith("sensor.") &&
         (e.deviceClass == "humidity" || (e.deviceClass.isEmpty() && e.unit == "%" && e.entityId.contains("humidity")))
+
+    fun isTemperature(e: HaEntity) = usable(e) && isTemperatureSensor(e)
+
+    fun isHumidity(e: HaEntity) = usable(e) && isHumiditySensor(e)
 
     /** True when the entity id or friendly name contains one of the excluded substrings (case-insensitive). */
     fun isExcluded(e: HaEntity, exclude: List<String>): Boolean {
@@ -31,6 +39,48 @@ object HaStatus {
         for (w in ROOM_WORDS) s = s.replace(w, "", ignoreCase = true)
         s = s.replace(Regex("[\\s_\\-:：]+$"), "").replace(Regex("^[\\s_\\-:：]+"), "")
         return s.replace(Regex("\\s{2,}"), " ").trim().ifEmpty { e.name.trim() }
+    }
+
+    /** Resolves display room name: alias by entity_id first, then alias by raw room name, else [shortName]. */
+    fun roomName(e: HaEntity, config: HaDashboardConfig): String =
+        roomName(e, normalizeAliases(config.roomAliases))
+
+    private fun normalizeAliases(aliases: Map<String, String>): Map<String, String> {
+        if (aliases.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, String>(aliases.size)
+        for ((k, v) in aliases) {
+            val nk = k.trim().lowercase()
+            val nv = v.trim()
+            if (nk.isNotEmpty() && nv.isNotEmpty()) out[nk] = nv
+        }
+        return out
+    }
+
+    private fun roomName(e: HaEntity, normalizedAliases: Map<String, String>): String {
+        if (normalizedAliases.isEmpty()) return shortName(e)
+        normalizedAliases[e.entityId.trim().lowercase()]?.let { return it }
+        val raw = shortName(e)
+        normalizedAliases[raw.trim().lowercase()]?.let { return it }
+        return raw
+    }
+
+    private fun buildOrderIndex(roomOrder: List<String>): Map<String, Int> {
+        if (roomOrder.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, Int>(roomOrder.size)
+        roomOrder.forEachIndexed { idx, name ->
+            val key = name.trim().lowercase()
+            if (key.isNotEmpty() && key !in out) out[key] = idx
+        }
+        return out
+    }
+
+    private fun roomRank(displayName: String, rawNames: Collection<String>, orderIndex: Map<String, Int>): Int {
+        if (orderIndex.isEmpty()) return Int.MAX_VALUE
+        orderIndex[displayName.trim().lowercase()]?.let { return it }
+        for (raw in rawNames) {
+            orderIndex[raw.trim().lowercase()]?.let { return it }
+        }
+        return Int.MAX_VALUE
     }
 
     private fun value(e: HaEntity): String {
@@ -67,32 +117,89 @@ object HaStatus {
             .map { (a, e, _) -> (a.label + " " + stateLabel(e.state, config)).trim() }
     }
 
-    private data class Room(val name: String, var temp: String? = null, var humidity: String? = null)
+    private data class Room(
+        val name: String,
+        val rawNames: LinkedHashSet<String> = linkedSetOf(),
+        var temp: String? = null,
+        var humidity: String? = null,
+        var offline: Boolean = false,
+    )
 
-    private fun climateParts(states: List<HaEntity>, config: HaDashboardConfig): List<String> {
-        val applianceIds = config.appliances.map { it.entityId }.toSet()
-        val climate = states.filter {
-            it.entityId !in applianceIds && !isExcluded(it, config.excludeSensors) && (isTemperature(it) || isHumidity(it))
-        }.sortedWith(compareBy({ shortName(it).lowercase() }, { if (isTemperature(it)) 0 else 1 }, { it.entityId }))
+    private fun climateParts(
+        states: List<HaEntity>,
+        config: HaDashboardConfig,
+        offlineLabel: String = DEFAULT_OFFLINE_LABEL,
+    ): List<String> {
+        val aliases = normalizeAliases(config.roomAliases)
+        val orderIndex = buildOrderIndex(config.roomOrder)
+        val whitelist = config.climateSensors.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val whitelistMode = whitelist.isNotEmpty()
+
+        val climate = if (whitelistMode) {
+            states.filter { e ->
+                e.entityId.trim().lowercase() in whitelist && (usable(e) || isOfflineState(e.state))
+            }
+        } else {
+            val applianceIds = config.appliances.map { it.entityId }.toSet()
+            states.filter {
+                it.entityId !in applianceIds && !isExcluded(it, config.excludeSensors) && (isTemperature(it) || isHumidity(it))
+            }
+        }.sortedWith(
+            compareBy(
+                { roomName(it, aliases).lowercase() },
+                { if (isTemperatureSensor(it)) 0 else if (isHumiditySensor(it)) 1 else 2 },
+                { it.entityId },
+            ),
+        )
+
         if (!config.groupClimateByRoom) {
-            return climate.take(config.maxClimateRooms).map { (shortName(it) + " " + value(it)).trim() }
+            val ordered = if (orderIndex.isEmpty()) climate else {
+                climate.sortedBy { e -> roomRank(roomName(e, aliases), listOf(shortName(e)), orderIndex) }
+            }
+            return ordered.take(config.maxClimateRooms).map { e ->
+                val label = roomName(e, aliases)
+                val shown = if (whitelistMode && isOfflineState(e.state)) offlineLabel else value(e)
+                (label + " " + shown).trim()
+            }
         }
+
         val rooms = LinkedHashMap<String, Room>()
         for (e in climate) {
-            val name = shortName(e)
+            val raw = shortName(e)
+            val name = roomName(e, aliases)
             val room = rooms.getOrPut(name.lowercase()) { Room(name) }
-            if (isTemperature(e)) { if (room.temp == null) room.temp = value(e) }
-            else if (room.humidity == null) room.humidity = value(e)
+            room.rawNames += raw
+            if (whitelistMode && isOfflineState(e.state)) {
+                room.offline = true
+            } else if (isTemperatureSensor(e)) {
+                if (room.temp == null) room.temp = value(e)
+            } else if (isHumiditySensor(e)) {
+                if (room.humidity == null) room.humidity = value(e)
+            } else {
+                if (room.temp == null) room.temp = value(e)
+            }
         }
-        return rooms.values.take(config.maxClimateRooms).map { r ->
-            listOfNotNull(r.name, r.temp, r.humidity).joinToString(" ").trim()
+        val orderedRooms = if (orderIndex.isEmpty()) {
+            rooms.values.toList()
+        } else {
+            rooms.values.sortedBy { r -> roomRank(r.name, r.rawNames, orderIndex) }
+        }
+        return orderedRooms.take(config.maxClimateRooms).map { r ->
+            val offlineToken = if (r.offline) offlineLabel else null
+            listOfNotNull(r.name, r.temp, r.humidity, offlineToken).joinToString(" ").trim()
         }
     }
 
     /** Parts in display order. Empty when nothing is worth showing. */
-    fun parts(states: List<HaEntity>, config: HaDashboardConfig = HaDashboardConfig.EMPTY): List<String> =
-        applianceParts(states, config) + climateParts(states, config)
+    fun parts(
+        states: List<HaEntity>,
+        config: HaDashboardConfig = HaDashboardConfig.EMPTY,
+        offlineLabel: String = DEFAULT_OFFLINE_LABEL,
+    ): List<String> = applianceParts(states, config) + climateParts(states, config, offlineLabel)
 
-    fun line(states: List<HaEntity>, config: HaDashboardConfig = HaDashboardConfig.EMPTY): String =
-        parts(states, config).joinToString(" ｜ ")
+    fun line(
+        states: List<HaEntity>,
+        config: HaDashboardConfig = HaDashboardConfig.EMPTY,
+        offlineLabel: String = DEFAULT_OFFLINE_LABEL,
+    ): String = parts(states, config, offlineLabel).joinToString(" ｜ ")
 }

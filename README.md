@@ -142,7 +142,7 @@ upstream APK that would replace it. Install new versions of this edition from it
 
 | Field | Meaning |
 | --- | --- |
-| `buttons` | `{ "label", "entity_id", "action"?, "spoken"?, "spoken_off"? }`. `action`: `auto` (default), `turn_on`, `turn_off`, `toggle`, `open`, `close`. `spoken_off` is said when a toggle ends up off/closed. |
+| `buttons` | `{ "label", "entity_id", "action"?, "spoken"?, "spoken_off"?, "state_entity"? }`. `action`: `auto` (default), `turn_on`, `turn_off`, `toggle`, `open`, `close`. `spoken_off` is said when a toggle ends up off/closed. `state_entity` is an optional HA entity ID used to highlight the button when active (e.g. a TV or plug for a `script.*`/`scene.*` button). |
 | `appliances` | `{ "entity_id", "label", "hide_when_idle"? }` status sensors for the strip. |
 | `state_labels` | Raw state (lowercase) → text shown, e.g. `"running": "Running"`. |
 | `idle_states` | Raw states treated as idle. Default `power_off`, `off`, `idle`, `standby`, `none`. |
@@ -150,6 +150,9 @@ upstream APK that would replace it. Install new versions of this edition from it
 | `exclude_sensors` | Case-insensitive substrings that keep a sensor out of the climate chips. Default `battery`, `thermal`, `cpu`, `soc`. |
 | `group_climate_by_room` | Merge temperature and humidity with the same room name. Default `true`. |
 | `max_climate_rooms` | Maximum climate chips. Default `6`. |
+| `room_order` | Optional list of room names (case-insensitive) shown first in this order; remaining rooms follow in their original order. |
+| `room_aliases` | Optional object mapping a raw room name (case-insensitive) or sensor entity ID to a display room name. |
+| `climate_sensors` | Optional whitelist of climate sensor entity IDs. When non-empty, only these sensors are shown, and `unavailable` / `unknown` ones display `offline` instead of being hidden. Empty keeps auto-detection. |
 | clock_scale | Standby clock size multiplier, 0.8-1.6. Default 1.0. |
 | burn_in_shift | Move the clock and HA strip a few pixels each minute. Default true. |
 | announce_on_finish | Speak when an appliance finishes. Default true. |
@@ -286,7 +289,7 @@ plug_entity（供電給充電器的 switch.* 智慧插座）、low（預設 35�
 
 | 欄位 | 說明 |
 | --- | --- |
-| `buttons` | `{ "label", "entity_id", "action"?, "spoken"?, "spoken_off"? }`。`action` 可為 `auto`（預設）、`turn_on`、`turn_off`、`toggle`、`open`、`close`。切換後變成關閉／關上時，若有 `spoken_off` 就改念它。 |
+| `buttons` | `{ "label", "entity_id", "action"?, "spoken"?, "spoken_off"?, "state_entity"? }`。`action` 可為 `auto`（預設）、`turn_on`、`turn_off`、`toggle`、`open`、`close`。切換後變成關閉／關上時，若有 `spoken_off` 就改念它。`state_entity` 為選填的 HA 實體 ID，可指定用來判斷按鈕高亮的狀態來源（例如讓 `script.*`／`scene.*` 按鈕反映電視或插座開關狀態）。 |
 | `appliances` | `{ "entity_id", "label", "hide_when_idle"? }`，狀態列要顯示的家電狀態感測器。 |
 | `state_labels` | 原始狀態（小寫）→ 顯示文字，例如 `"running": "運轉中"`。 |
 | `idle_states` | 視為待機的原始狀態，預設 `power_off`、`off`、`idle`、`standby`、`none`。 |
@@ -294,6 +297,9 @@ plug_entity（供電給充電器的 switch.* 智慧插座）、low（預設 35�
 | `exclude_sensors` | 不分大小寫的子字串，符合的感測器不會出現在溫濕度格。預設 `battery`、`thermal`、`cpu`、`soc`、`電池`。 |
 | `group_climate_by_room` | 同一房間的溫度與濕度合併顯示，預設 `true`。 |
 | `max_climate_rooms` | 溫濕度格最多顯示幾個房間，預設 `6`。 |
+| `room_order` | 選填的房間名稱陣列（比對時不分大小寫），列出的房間會依序排在最前面，其餘房間維持原順序排在後面。 |
+| `room_aliases` | 選填的對照物件，鍵為原始房間名（不分大小寫）或感測器實體 ID，值為顯示名稱。 |
+| `climate_sensors` | 選填的溫濕度感測器實體 ID 白名單；非空時只顯示這些感測器，且狀態為 `unavailable` 或 `unknown` 時會顯示「離線」而不隱藏；留空則維持自動偵測。 |
 | clock_scale | 待幾時鐘放大倍率，0.8–1.6，預設 1.0。 |
 | burn_in_shift | 每分鐘將時鐘與 HA 狀態列移動幾個像素，預設 true。 |
 | announce_on_finish | 家電完成時語音提醒，預設 true。 |

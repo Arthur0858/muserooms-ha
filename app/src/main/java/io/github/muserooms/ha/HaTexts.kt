@@ -28,4 +28,6 @@ object HaTexts {
         return if (t.isEmpty()) context.getString(R.string.ha_token_unset)
         else context.getString(R.string.ha_token_set, t.length)
     }
+
+    fun sensorOffline(context: Context): String = context.getString(R.string.ha_sensor_offline)
 }

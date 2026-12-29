@@ -305,12 +305,12 @@ class HaOverlay(private val activity: Activity) {
         }
     }
 
-    /** Highlights buttons whose entity is on / open / opening. */
+    /** Highlights buttons whose tracked entity is active (see [HaButtonState.isActive]). */
     private fun applyButtonStates() {
         dashboard.buttons.forEachIndexed { i, b ->
             val btn = buttons.getOrNull(i) ?: return@forEachIndexed
             if (btn in flashing) return@forEachIndexed
-            val active = HaApi.isToggleable(b.entityId) && HaApi.isActiveState(lastStates[b.entityId]?.state)
+            val active = HaButtonState.isActive(b, lastStates)
             btn.background = if (active) rounded(COLOR_ACTIVE, 14f, COLOR_ACTIVE_STROKE) else rounded(COLOR_IDLE, 14f, 0x33FFFFFF)
         }
     }
@@ -388,11 +388,12 @@ class HaOverlay(private val activity: Activity) {
         val base = config.url
         val token = config.token
         val cfg = dashboard
+        val offlineLabel = HaTexts.sensorOffline(activity)
         statusInFlight = true
         io.execute {
             val res = HaApi.getStates(base, token)
             val states = if (res.ok) HaApi.parseStates(res.body) else emptyList()
-            val line = if (res.ok) HaStatus.line(states, cfg) else ""
+            val line = if (res.ok) HaStatus.line(states, cfg, offlineLabel) else ""
             main.post {
                 statusInFlight = false
                 val transient = !res.ok && HaErrorClassifier.isTransient(res.message)

@@ -401,4 +401,5 @@
     <string name="ha_guard_plug_on">Plug ON</string>
     <string name="ha_guard_plug_off">Plug OFF</string>
     <string name="ha_guard_plug_unknown">Plug --</string>
+    <string name="ha_sensor_offline">offline</string>
 </resources>
