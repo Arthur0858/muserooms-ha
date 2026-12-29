@@ -8,6 +8,11 @@ All notable changes to this fork are recorded here. The format follows
 
 ## [Unreleased]
 
+- Added realtime Home Assistant WebSocket updates (`realtime: "auto"` / `"off"`) with a `● Live`
+  indicator, 5-minute fallback REST polling, and event-driven appliance finish announcements.
+- Added local offline state caching (`offline_cache: true` / `false`) in app-private storage so
+  buttons and the standby status chip display the last known states (`Cached · <age>`) on startup
+  and during Home Assistant restarts.
 - Added an in-app Home Assistant first-time setup wizard (URL → token → connection test → button
   picker → health-check checklist) offered on first panel open and accessible from Settings.
 - Added Refresh (single-entity state fetch) and Copy id actions to the long-press HA button details

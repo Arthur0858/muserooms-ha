@@ -28,6 +28,7 @@ import android.widget.Toast
 import io.github.muserooms.R
 import io.github.muserooms.service.MuseRoomsRuntime
 import io.github.muserooms.service.ScreenStage
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
@@ -78,10 +79,15 @@ class HaOverlay(private val activity: Activity) {
         }
     }
 
-    /** Next poll after the normal interval, or sooner with exponential backoff while HA is unreachable. */
+    /** Next poll after the normal interval (or 5 min fallback in realtime mode), or sooner with exponential backoff while HA is unreachable. */
     private fun scheduleNextPoll(): Long {
         main.removeCallbacks(pollTick)
-        val delayMs = backoff.nextDelayMs()
+        val baseDelayMs = backoff.nextDelayMs()
+        val delayMs = if (backoff.reconnecting) {
+            baseDelayMs
+        } else {
+            HaRealtimePolicy.pollIntervalMs(realtimeConnected, baseDelayMs)
+        }
         if (polling) main.postDelayed(pollTick, delayMs)
         return delayMs
     }
@@ -105,7 +111,18 @@ class HaOverlay(private val activity: Activity) {
     private val reloadListener: () -> Unit = { main.post { reloadDashboard(force = true) } }
     private val alerts = HaApplianceAlertTracker()
     private val backoff = HaReconnectBackoff(baseMs = POLL_MS, maxMs = POLL_MS)
+    private var wsClient: HaWsClient? = null
+    private var realtimeConnected = false
+    private val wsBackoff = HaReconnectBackoff()
+    private val wsReconnectTick = Runnable {
+        if (resumed && polling) startRealtime()
+    }
     private var lastSuccessAtMs = 0L
+    private var lastCacheSavedAtMs = 0L
+    private var cachedSavedAtMs = 0L
+    private var showingCached = false
+    private var cacheLoadInFlight = false
+    private var lastGuardRunAtMs = 0L
     private var nextRetryAtMs = 0L
     private var lastErrorText = ""
     private var lastErrorTransient = false
@@ -128,6 +145,11 @@ class HaOverlay(private val activity: Activity) {
         content.addView(root, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         config.registerListener(prefsListener)
         HaDashboardReload.register(reloadListener)
+        if (dashboard.offlineCache) {
+            loadCacheIfEmpty()
+        } else {
+            deleteCacheAsync()
+        }
         onConfigChanged()
     }
 
@@ -136,6 +158,9 @@ class HaOverlay(private val activity: Activity) {
     fun onResume() {
         resumed = true
         reloadDashboardIfChanged(force = HaDashboardReload.consumePending())
+        if (dashboard.offlineCache && lastStates.isEmpty()) {
+            loadCacheIfEmpty()
+        }
         main.removeCallbacks(stageTick)
         main.post(stageTick)
         updatePolling()
@@ -149,6 +174,7 @@ class HaOverlay(private val activity: Activity) {
     }
 
     fun onDestroy() {
+        stopRealtime()
         config.unregisterListener(prefsListener)
         HaDashboardReload.unregister(reloadListener)
         main.removeCallbacksAndMessages(null)
@@ -184,12 +210,22 @@ class HaOverlay(private val activity: Activity) {
         val before = dashboard
         dashboard = HaDashboardConfig.load(activity)
         if (dashboard.appliances != before.appliances) alerts.reset()
+        if (!dashboard.offlineCache) {
+            deleteCacheAsync()
+        } else if (lastStates.isEmpty()) {
+            loadCacheIfEmpty()
+        }
         HaDashboardReload.consumePending()
         applyBurnInShift()
         buildButtons()
         applyButtonStates()
         updateCornerVisibility()
         if (panelOpen && dashboard.buttons.isEmpty()) statusBar.text = activity.getString(R.string.ha_no_buttons)
+        wsBackoff.reset()
+        stopRealtime()
+        if (resumed && config.hasToken) {
+            startRealtime()
+        }
         if (config.hasToken) refreshStatus()
     }
 
@@ -334,6 +370,8 @@ class HaOverlay(private val activity: Activity) {
     // ---- behaviour ----
 
     private fun onConfigChanged() {
+        wsBackoff.reset()
+        stopRealtime()
         if (!config.hasToken) {
             chip.visibility = View.GONE
             chip.text = ""
@@ -393,6 +431,24 @@ class HaOverlay(private val activity: Activity) {
             !config.hasToken -> activity.getString(R.string.ha_no_token_hint)
             dashboard.buttons.isEmpty() -> activity.getString(R.string.ha_no_buttons)
             lastErrorText.isNotEmpty() -> buildDisconnectLine()
+            showingCached && lastStates.isNotEmpty() -> {
+                val refTimeMs = HaRealtimePolicy.cacheReferenceTimeMs(lastSuccessAtMs, cachedSavedAtMs)
+                val age = if (refTimeMs > 0L) {
+                    HaStateCache.ageLabel(System.currentTimeMillis(), refTimeMs, isZhLocale())
+                } else {
+                    null
+                }
+                val cachedLine = HaStatus.line(lastStates.values.toList(), dashboard, HaTexts.sensorOffline(activity))
+                val guardLine = formatBatteryGuardStatus(dashboard.batteryGuard, lastStates)
+                val baseLine = listOfNotNull(cachedLine.takeIf { it.isNotEmpty() }, guardLine).joinToString(" ｜ ")
+                HaLiveLabel.decorate(
+                    line = baseLine.ifEmpty { activity.getString(R.string.ha_connected_no_status) },
+                    live = false,
+                    cachedAge = age,
+                    livePrefix = activity.getString(R.string.ha_realtime_live),
+                    cachePrefixFormat = activity.getString(R.string.ha_offline_cache_prefix),
+                )
+            }
             else -> activity.getString(R.string.ha_loading)
         }
         if (lastErrorText.isNotEmpty() && lastErrorTransient) startCountdown()
@@ -430,12 +486,19 @@ class HaOverlay(private val activity: Activity) {
 
     private fun updatePolling() {
         val want = resumed && config.hasToken
-        if (want && !polling) {
-            polling = true
-            main.removeCallbacks(pollTick)
-            main.post(pollTick)
-        } else if (!want && polling) {
-            stopPolling()
+        if (want) {
+            if (!polling) {
+                polling = true
+                main.removeCallbacks(pollTick)
+                main.post(pollTick)
+            }
+            startRealtime()
+        } else {
+            if (polling) {
+                stopPolling()
+            } else {
+                stopRealtime()
+            }
         }
     }
 
@@ -443,10 +506,83 @@ class HaOverlay(private val activity: Activity) {
         polling = false
         main.removeCallbacks(pollTick)
         main.removeCallbacks(countdownTick)
+        stopRealtime()
+    }
+
+    private fun startRealtime() {
+        main.removeCallbacks(wsReconnectTick)
+        if (!resumed || !config.hasToken) {
+            stopRealtime()
+            return
+        }
+        val baseUrl = config.url
+        if (!HaRealtimePolicy.shouldUseRealtime(dashboard.realtime, baseUrl)) {
+            stopRealtime()
+            return
+        }
+        if (wsClient != null) return
+        val wsUrl = HaWsCodec.wsUrl(baseUrl) ?: return
+        val token = config.token
+        lateinit var client: HaWsClient
+        client = HaWsClient(
+            wsUrl = wsUrl,
+            token = token,
+            listener = object : HaWsClient.Listener {
+                override fun onConnected() {
+                    main.post {
+                        if (activity.isFinishing || activity.isDestroyed || wsClient !== client) return@post
+                        realtimeConnected = true
+                        wsBackoff.onSuccess()
+                        scheduleNextPoll()
+                        refreshStatus()
+                    }
+                }
+
+                override fun onEvent(entity: HaEntity?, entityId: String) {
+                    main.post {
+                        if (activity.isFinishing || activity.isDestroyed || wsClient !== client) return@post
+                        if (!HaStateMerge.isRelevant(entityId, dashboard)) return@post
+                        lastStates = HaStateMerge.apply(lastStates, entityId, entity)
+                        onStatesUpdated(fromRealtime = true)
+                    }
+                }
+
+                override fun onClosed(reason: String) {
+                    main.post {
+                        if (activity.isFinishing || activity.isDestroyed || wsClient !== client) return@post
+                        wsClient = null
+                        realtimeConnected = false
+                        if (lastStates.isNotEmpty() && lastErrorText.isEmpty()) {
+                            val line = HaStatus.line(lastStates.values.toList(), dashboard, HaTexts.sensorOffline(activity))
+                            renderStatusDisplay(line, dashboard, cachedAge = null)
+                        }
+                        scheduleNextPoll()
+                        if (HaWsReconnectPolicy.shouldReconnect(reason)) {
+                            wsBackoff.onFailure(HaErrorClassifier.isTransient(reason))
+                            val delayMs = wsBackoff.nextDelayMs()
+                            if (resumed && polling) {
+                                main.removeCallbacks(wsReconnectTick)
+                                main.postDelayed(wsReconnectTick, delayMs)
+                            }
+                        }
+                    }
+                }
+            },
+        )
+        wsClient = client
+        client.start()
+    }
+
+    private fun stopRealtime() {
+        main.removeCallbacks(wsReconnectTick)
+        val client = wsClient
+        wsClient = null
+        realtimeConnected = false
+        client?.stop()
     }
 
     private fun refreshStatus(after: (() -> Unit)? = null) {
-        if (!config.hasToken || statusInFlight) { after?.invoke(); return }
+        if (!config.hasToken || statusInFlight || io.isShutdown) { after?.invoke(); return }
         val base = config.url
         val token = config.token
         val cfg = dashboard
@@ -458,6 +594,10 @@ class HaOverlay(private val activity: Activity) {
             val line = if (res.ok) HaStatus.line(states, cfg, offlineLabel) else ""
             main.post {
                 statusInFlight = false
+                if (activity.isFinishing || activity.isDestroyed) {
+                    after?.invoke()
+                    return@post
+                }
                 val transient = !res.ok && HaErrorClassifier.isTransient(res.message)
                 if (res.ok) backoff.onSuccess() else backoff.onFailure(transient)
                 val delayMs = scheduleNextPoll()
@@ -469,29 +609,144 @@ class HaOverlay(private val activity: Activity) {
                         updateDisconnectDisplay()
                         if (transient) startCountdown() else main.removeCallbacks(countdownTick)
                     }
-                    chip.visibility = View.GONE
+                    if (lastStates.isNotEmpty()) {
+                        val refTimeMs = HaRealtimePolicy.cacheReferenceTimeMs(lastSuccessAtMs, cachedSavedAtMs)
+                        val age = if (refTimeMs > 0L) {
+                            HaStateCache.ageLabel(System.currentTimeMillis(), refTimeMs, isZhLocale())
+                        } else {
+                            null
+                        }
+                        val cachedLine = HaStatus.line(lastStates.values.toList(), cfg, offlineLabel)
+                        val guardLine = formatBatteryGuardStatus(cfg.batteryGuard, lastStates)
+                        val baseLine = listOfNotNull(cachedLine.takeIf { it.isNotEmpty() }, guardLine).joinToString(" ｜ ")
+                        val chipText = if (baseLine.isEmpty()) {
+                            ""
+                        } else {
+                            HaLiveLabel.decorate(
+                                line = baseLine,
+                                live = false,
+                                cachedAge = age,
+                                livePrefix = activity.getString(R.string.ha_realtime_live),
+                                cachePrefixFormat = activity.getString(R.string.ha_offline_cache_prefix),
+                            )
+                        }
+                        chip.text = chipText
+                        chip.visibility = if (chipText.isEmpty()) View.GONE else View.VISIBLE
+                    } else {
+                        chip.visibility = View.GONE
+                    }
                     after?.invoke()
                     return@post
                 }
-                lastSuccessAtMs = System.currentTimeMillis()
-                lastErrorText = ""
-                lastErrorTransient = false
-                nextRetryAtMs = 0L
-                main.removeCallbacks(countdownTick)
                 lastStates = states.associateBy { it.entityId }
-                applyButtonStates()
-                val guardLine = formatBatteryGuardStatus(cfg.batteryGuard, lastStates)
-                val displayLine = listOfNotNull(line.takeIf { it.isNotEmpty() }, guardLine).joinToString(" ｜ ")
-                if (panelOpen && dashboard.buttons.isNotEmpty()) {
-                    statusBar.text = displayLine.ifEmpty { activity.getString(R.string.ha_connected_no_status) }
-                }
-                chip.text = displayLine
-                chip.visibility = if (displayLine.isEmpty()) View.GONE else View.VISIBLE
-                announceFinished(states, cfg)
-                applyBurnInShift()
-                updateCornerVisibility()
-                runBatteryGuard(base, token, cfg, lastStates)
+                onStatesUpdated(fromRealtime = false, precomputedStatusLine = line, cfg = cfg)
                 after?.invoke()
+            }
+        }
+    }
+
+    private fun onStatesUpdated(
+        fromRealtime: Boolean,
+        precomputedStatusLine: String? = null,
+        cfg: HaDashboardConfig = dashboard,
+    ) {
+        val nowMs = System.currentTimeMillis()
+        showingCached = false
+        lastSuccessAtMs = nowMs
+        lastErrorText = ""
+        lastErrorTransient = false
+        nextRetryAtMs = 0L
+        main.removeCallbacks(countdownTick)
+
+        val stateList = lastStates.values.toList()
+        val statusLine = precomputedStatusLine ?: HaStatus.line(stateList, cfg, HaTexts.sensorOffline(activity))
+
+        applyButtonStates()
+        renderStatusDisplay(statusLine, cfg, cachedAge = null)
+        announceFinished(stateList, cfg)
+        applyBurnInShift()
+        updateCornerVisibility()
+        maybeSaveCache(cfg)
+
+        if (cfg.batteryGuard.active && (!fromRealtime || HaGuardThrottle.shouldRun(lastGuardRunAtMs, nowMs))) {
+            lastGuardRunAtMs = nowMs
+            runBatteryGuard(config.url, config.token, cfg, lastStates)
+        }
+    }
+
+    private fun renderStatusDisplay(
+        statusLine: String,
+        cfg: HaDashboardConfig,
+        cachedAge: String?,
+    ) {
+        val guardLine = formatBatteryGuardStatus(cfg.batteryGuard, lastStates)
+        val baseLine = listOfNotNull(statusLine.takeIf { it.isNotEmpty() }, guardLine).joinToString(" ｜ ")
+        val live = realtimeConnected && cachedAge == null
+        val livePrefix = activity.getString(R.string.ha_realtime_live)
+        val cachePrefixFormat = activity.getString(R.string.ha_offline_cache_prefix)
+        if (panelOpen && dashboard.buttons.isNotEmpty()) {
+            val panelBase = baseLine.ifEmpty { activity.getString(R.string.ha_connected_no_status) }
+            statusBar.text = HaLiveLabel.decorate(panelBase, live, cachedAge, livePrefix, cachePrefixFormat)
+        }
+        val chipText = if (baseLine.isEmpty()) {
+            ""
+        } else {
+            HaLiveLabel.decorate(baseLine, live, cachedAge, livePrefix, cachePrefixFormat)
+        }
+        chip.text = chipText
+        chip.visibility = if (chipText.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun loadCacheIfEmpty() {
+        if (!dashboard.offlineCache || lastStates.isNotEmpty() || cacheLoadInFlight || io.isShutdown) return
+        val cacheFile = File(activity.filesDir, HaStateCache.RELATIVE_PATH)
+        val cfg = dashboard
+        val offlineLabel = HaTexts.sensorOffline(activity)
+        cacheLoadInFlight = true
+        io.execute {
+            val cached = HaStateCache.load(cacheFile)
+            val line = if (cached != null) HaStatus.line(cached.states, cfg, offlineLabel) else ""
+            main.post {
+                cacheLoadInFlight = false
+                if (activity.isFinishing || activity.isDestroyed) return@post
+                if (cached == null || cached.states.isEmpty() || lastStates.isNotEmpty() || !dashboard.offlineCache) {
+                    return@post
+                }
+                cachedSavedAtMs = cached.savedAtMs
+                showingCached = true
+                lastStates = cached.states.associateBy { it.entityId }
+                applyButtonStates()
+                val age = HaStateCache.ageLabel(System.currentTimeMillis(), cached.savedAtMs, isZhLocale())
+                renderStatusDisplay(line, cfg, cachedAge = age)
+            }
+        }
+    }
+
+    private fun maybeSaveCache(cfg: HaDashboardConfig) {
+        if (!cfg.offlineCache || lastStates.isEmpty() || io.isShutdown) return
+        val now = System.currentTimeMillis()
+        if (!HaStateCache.shouldSave(lastCacheSavedAtMs, now)) return
+        lastCacheSavedAtMs = now
+        val snapshot = lastStates.values.toList()
+        val cacheFile = File(activity.filesDir, HaStateCache.RELATIVE_PATH)
+        io.execute {
+            val ok = HaStateCache.save(cacheFile, snapshot, now)
+            if (!ok) {
+                Log.w(TAG, "Failed to save HA offline state cache")
+            }
+        }
+    }
+
+    private fun deleteCacheAsync() {
+        if (io.isShutdown) return
+        val cacheFile = File(activity.filesDir, HaStateCache.RELATIVE_PATH)
+        io.execute {
+            try {
+                if (cacheFile.exists() && !cacheFile.delete()) {
+                    Log.w(TAG, "Failed to delete HA offline state cache")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Error deleting HA offline state cache: ${e.javaClass.simpleName}")
             }
         }
     }

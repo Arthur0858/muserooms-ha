@@ -112,5 +112,7 @@
     "enabled": false,
     "dim_alpha": 0.35,
     "hide_ha_strip": false
-  }
+  },
+  "realtime": "auto",
+  "offline_cache": true
 }

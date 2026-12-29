@@ -95,4 +95,6 @@
     <string name="ha_details_refresh">重新整理</string>
     <string name="ha_details_copy_id">複製 id</string>
     <string name="ha_details_copied">已複製實體 id</string>
+    <string name="ha_realtime_live">● 即時</string>
+    <string name="ha_offline_cache_prefix">離線快取 · %1$s</string>
 </resources>

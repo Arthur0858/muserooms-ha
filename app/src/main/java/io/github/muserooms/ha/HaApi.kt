@@ -211,7 +211,7 @@ object HaApi {
         }
     }
 
-    private fun parseEntityObject(o: JSONObject): HaEntity? {
+    internal fun parseEntityObject(o: JSONObject): HaEntity? {
         val id = o.optString("entity_id").trim()
         if (id.isEmpty()) return null
         val a = o.optJSONObject("attributes") ?: JSONObject()

@@ -54,6 +54,8 @@ object HaConfigTransfer {
         "room_order",
         "room_aliases",
         "climate_sensors",
+        "realtime",
+        "offline_cache",
     )
 
     private val SECRET_KEY_PARTS = listOf(
@@ -143,6 +145,8 @@ object HaConfigTransfer {
             root.remove("room_aliases")
         }
         if (config.climateSensors.isNotEmpty()) root.put("climate_sensors", JSONArray(config.climateSensors)) else root.remove("climate_sensors")
+        root.put("realtime", if (config.realtime.trim().equals("off", ignoreCase = true)) "off" else HaDashboardConfig.DEFAULT_REALTIME)
+        root.put("offline_cache", config.offlineCache)
         val bg = config.batteryGuard
         if (bg.enabled || bg.batteryEntity.isNotEmpty() || bg.plugEntity.isNotEmpty() || bg.announce || root.has("battery_guard")) {
             val bgObj = root.optJSONObject("battery_guard") ?: JSONObject()
@@ -336,6 +340,12 @@ object HaConfigTransfer {
             for (i in 0 until arr.length()) {
                 if (arr.opt(i) !is String) return "climate_sensors[$i] must be a string"
             }
+        }
+        if (root.has("realtime") && root.opt("realtime") !is String) {
+            return "realtime must be a string"
+        }
+        if (root.has("offline_cache") && root.opt("offline_cache") !is Boolean) {
+            return "offline_cache must be a boolean"
         }
         return null
     }

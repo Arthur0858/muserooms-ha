@@ -423,4 +423,6 @@
     <string name="ha_details_refresh">Refresh</string>
     <string name="ha_details_copy_id">Copy id</string>
     <string name="ha_details_copied">Entity ID copied</string>
+    <string name="ha_realtime_live">● Live</string>
+    <string name="ha_offline_cache_prefix">Cached · %1$s</string>
 </resources>

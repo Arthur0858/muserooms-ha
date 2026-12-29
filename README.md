@@ -130,6 +130,21 @@ recovers quickly once HA is back. While disconnected, the panel shows a live ret
 ("Reconnecting in Ns") alongside the last successful update time. A rejected token keeps the normal
 interval.
 
+### Realtime updates and offline cache
+
+By default (`"realtime": "auto"`), the dashboard connects to Home Assistant's WebSocket API
+(`/api/websocket`) for instant state updates and event-driven appliance finish announcements,
+showing a `● Live` prefix on the status bar and corner chip. While connected in realtime mode,
+REST polling slows down to once every 5 minutes as a fallback snapshot. If your reverse proxy does
+not support WebSockets, set `"realtime": "off"` in `dashboard.json` to use 60-second REST polling
+only.
+
+With `"offline_cache": true` (default), the last known entity states are saved locally to the app's
+private storage (`files/ha/state-cache.json`, throttled to at most once per minute) and never
+uploaded. On startup or while Home Assistant is restarting, the standby chip and buttons show the
+cached states with a `Cached · <age>` prefix until HA reconnects. Setting `"offline_cache": false`
+disables caching and deletes any existing cache file.
+
 ### Optional charging protection (battery guard)
 
 dashboard.json may contain a battery_guard object: enabled (default false), battery_entity (a
@@ -176,6 +191,8 @@ upstream APK that would replace it. Install new versions of this edition from it
 | quiet_hours | "HH:MM-HH:MM" (may cross midnight) with no finish announcements. Optional. |
 | battery_guard | Optional charging protection: { enabled, battery_entity, plug_entity, low, high, announce? }. Default disabled (`announce` defaults to `false`, respects `quiet_hours`). |
 | `night_mode` | Optional standby dimming during `quiet_hours`: `{ enabled, dim_alpha?, hide_ha_strip?, brightness? }`. Default disabled (`dim_alpha` 0.35, `hide_ha_strip` `false`, `brightness` omitted = system default). |
+| `realtime` | Realtime WebSocket mode: `"auto"` (default) connects to `/api/websocket` and reduces REST polling to a 5-minute fallback; `"off"` uses REST polling only (useful when a reverse proxy does not support WebSockets). |
+| `offline_cache` | Persist the last known entity states in app-private storage (`files/ha/state-cache.json`) for instant startup and HA restarts. Never uploaded. Default `true`; setting `false` removes the cache file. |
 
 The HA token is stored only in the app's private preferences and is never written to the dashboard
 file or logs.
@@ -292,6 +309,17 @@ TLS/SSL 交握失敗、該位址不允許明文 HTTP，或該位址不是 Home A
 每次失敗後等待時間加倍（5 秒、10 秒、20 秒、40 秒，最多回到原本的 60 秒），HA 恢復後畫面能很快重新連上。
 斷線期間面板會即時顯示「重新連線中，N 秒後重試」倒數與上次成功更新時間。權杖被拒時維持原本的輪詢間隔。
 
+### 即時更新與離線快取
+
+預設啟用即時更新（`"realtime": "auto"`），看板會連線至 Home Assistant 的 WebSocket API（`/api/websocket`）
+接收即時狀態推送並立即觸發家電完成提醒，狀態列與角落狀態條前會顯示「`● 即時`」。即時連線模式下，
+REST 輪詢會自動降為每 5 分鐘一次作為備援快照。若反向代理不支援 WebSocket，可在 `dashboard.json` 將
+`"realtime"` 設為 `"off"` 改用原本的 60 秒輪詢模式。
+
+預設啟用離線快取（`"offline_cache": true`），會將最近一次實體狀態節流（每分鐘最多一次）儲存在 App 私有目錄
+（`files/ha/state-cache.json`），絕不上傳。App 啟動或 HA 重啟斷線期間，按鈕與狀態列會保留最後狀態並加上
+「`離線快取 · <時間>`」前綴，待連線恢復後自動切回即時顯示。將 `"offline_cache"` 設為 `false` 可關閉並刪除既有快取檔。
+
 ### 可選的充電保護（電池保護）
 
 dashboard.json 可加入 battery_guard 物件：enabled（預設 false）、battery_entity（顯示本畫面裝置的電池百分比感測器）、
@@ -332,6 +360,8 @@ plug_entity（供電給充電器的 switch.* 智慧插座）、low（預設 35�
 | quiet_hours | "HH:MM-HH:MM"（可跨午夜），此時段內不播報完成提醒。選填。 |
 | battery_guard | 可選的充電保護：{ enabled, battery_entity, plug_entity, low, high, announce? }。預設停用（`announce` 預設 `false`，遵守 `quiet_hours`）。 |
 | `night_mode` | 選填的晚安模式（於 `quiet_hours` 期間生效）：`{ enabled, dim_alpha?, hide_ha_strip?, brightness? }`。預設停用（`dim_alpha` 0.35、`hide_ha_strip` `false`、`brightness` 省略為系統預設）。 |
+| `realtime` | 即時 WebSocket 模式：`"auto"`（預設）會連線 `/api/websocket` 並將 REST 輪詢降為每 5 分鐘備援；反向代理不支援 WebSocket 時可設為 `"off"` 僅用輪詢。 |
+| `offline_cache` | 是否將最後實體狀態快取於 App 私有目錄（`files/ha/state-cache.json`），絕不上傳，供啟動與斷線期間顯示。預設 `true`；設為 `false` 時會刪除既有快取檔。 |
 
 HA 權杖只存在 App 私有偏好設定中，不會寫入面板設定檔或記錄檔。
 

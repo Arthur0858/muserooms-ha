@@ -57,6 +57,10 @@ data class HaDashboardConfig(
     val roomAliases: Map<String, String> = emptyMap(),
     /** Optional whitelist of climate sensor entity IDs; empty keeps auto-detection. */
     val climateSensors: List<String> = emptyList(),
+    /** Realtime WebSocket mode: "auto" (default) or "off". */
+    val realtime: String = DEFAULT_REALTIME,
+    /** Whether to persist the last known entity states locally for offline startup. */
+    val offlineCache: Boolean = true,
 ) {
     /** A copy of this dashboard with [buttons] replaced (used by the in-app button picker). */
     fun withButtons(buttons: List<HaButton>): HaDashboardConfig = copy(buttons = buttons)
@@ -67,6 +71,7 @@ data class HaDashboardConfig(
         val DEFAULT_EXCLUDE_SENSORS: List<String> = listOf("battery", "thermal", "cpu", "soc", "電池")
         const val MIN_CLOCK_SCALE = 0.8f
         const val MAX_CLOCK_SCALE = 1.6f
+        const val DEFAULT_REALTIME = "auto"
         val DEFAULT_ANNOUNCE_STATES: Set<String> = linkedSetOf("finished", "complete", "done")
         private val ACTIONS = setOf(
             "auto", "turn_on", "turn_off", "toggle",
@@ -141,6 +146,12 @@ data class HaDashboardConfig(
                 }
             }
             val climateSensors = stringList(root.optJSONArray("climate_sensors"))?.filter { it.isNotEmpty() } ?: emptyList()
+            val realtime = if (root.optString("realtime", DEFAULT_REALTIME).trim().equals("off", ignoreCase = true)) {
+                "off"
+            } else {
+                DEFAULT_REALTIME
+            }
+            val offlineCache = root.optBoolean("offline_cache", true)
             return HaDashboardConfig(
                 buttons = buttons,
                 appliances = appliances,
@@ -161,6 +172,8 @@ data class HaDashboardConfig(
                 roomOrder = roomOrder,
                 roomAliases = roomAliases,
                 climateSensors = climateSensors,
+                realtime = realtime,
+                offlineCache = offlineCache,
             )
         }
 
@@ -259,6 +272,8 @@ data class HaDashboardConfig(
                 root.remove("room_aliases")
             }
             if (config.climateSensors.isNotEmpty()) root.put("climate_sensors", JSONArray(config.climateSensors)) else root.remove("climate_sensors")
+            root.put("realtime", if (config.realtime.trim().equals("off", ignoreCase = true)) "off" else DEFAULT_REALTIME)
+            root.put("offline_cache", config.offlineCache)
             val bg = config.batteryGuard
             if (bg.enabled || bg.batteryEntity.isNotEmpty() || bg.plugEntity.isNotEmpty() || bg.announce || root.has("battery_guard")) {
                 val bgObj = root.optJSONObject("battery_guard") ?: JSONObject()
