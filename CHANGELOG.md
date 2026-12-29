@@ -8,6 +8,16 @@ All notable changes to this fork are recorded here. The format follows
 
 ## [Unreleased]
 
+- Added multi-theme support (`HaTheme` / `HaPalette`: `auto`, `dark`, `light`, and `high_contrast`
+  with WCAG contrast ≥ 7:1), live theme switcher in the Dashboard editor preview, centralized
+  per-panel multi-language support (`HaLocale`, `language: "auto" | "en" | "zh-TW" | "ja"`) with
+  complete Japanese `ha_*` translations, and `climate.*` target temperature adjustment (`－` / `＋`
+  via `climate.set_temperature`) in the long-press button details dialog.
+- Added local 24-hour climate trend history (`HaClimateHistory` / `HaHistoryApi` gap backfill),
+  Unicode sparklines, trend arrows, and mini line charts (`HaSparkline` / `HaSparklineView`) in the
+  HA panel (controlled by `trends: true` / `false`), plus a configurable **Today's summary** card
+  (`HaDailySummary` / `HaApplianceLog`, `daily_summary: { enabled, time, speak }`) with TTS
+  support and controls in the Dashboard editor's Rooms tab.
 - Added Home Assistant LAN mDNS auto-discovery (`HaDiscoveryParser` / `HaNsdDiscovery` for
   `_home-assistant._tcp`) with a **Find Home Assistant** button in the setup wizard and HA URL
   dialog (with gateway/mDNS fallback candidates), automatic WebSocket capability probe during the

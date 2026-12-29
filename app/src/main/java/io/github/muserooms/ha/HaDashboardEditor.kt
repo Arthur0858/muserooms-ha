@@ -186,6 +186,26 @@ class HaDashboardEditor(private val initial: HaDashboardConfig) {
         return pushAndSet(current.copy(roomOrder = cleaned))
     }
 
+    // ---- Theme ----
+
+    fun setTheme(mode: String): Boolean {
+        val normalized = mode.trim().lowercase()
+        if (!HaTheme.isValid(normalized)) return false
+        return pushAndSet(current.copy(theme = normalized))
+    }
+
+    // ---- Trends & Daily summary ----
+
+    fun setTrends(enabled: Boolean): Boolean =
+        pushAndSet(current.copy(trends = enabled))
+
+    fun setDailySummary(enabled: Boolean, time: String, speak: Boolean): Boolean {
+        if (!HaDailySummaryConfig.isValidTime(time)) return false
+        val normalized = HaDailySummaryConfig.normalizeTime(time)
+        val next = HaDailySummaryConfig(enabled = enabled, time = normalized, speak = speak)
+        return pushAndSet(current.copy(dailySummary = next))
+    }
+
     /**
      * Derives the ordered room list by merging [HaDashboardConfig.roomOrder] (first, in order)
      * with rooms discovered from climate sensors in [states] using [HaStatus]'s room naming rules.
@@ -259,6 +279,12 @@ class HaDashboardEditor(private val initial: HaDashboardConfig) {
             if (!isValidEntityId(id)) issues += ERR_INVALID_ENTITY_ID
             if (!seenAppliances.add(id.lowercase())) issues += ERR_DUPLICATE_APPLIANCE
         }
+        if (!HaDailySummaryConfig.isValidTime(current.dailySummary.time)) {
+            issues += ERR_INVALID_SUMMARY_TIME
+        }
+        if (!HaTheme.isValid(current.theme)) {
+            issues += ERR_INVALID_THEME
+        }
         return issues.toList()
     }
 
@@ -288,6 +314,8 @@ class HaDashboardEditor(private val initial: HaDashboardConfig) {
         const val ERR_INVALID_ACTION = "invalid_action"
         const val ERR_INVALID_ENTITY_ID = "invalid_entity_id"
         const val ERR_DUPLICATE_APPLIANCE = "duplicate_appliance"
+        const val ERR_INVALID_SUMMARY_TIME = "invalid_summary_time"
+        const val ERR_INVALID_THEME = "invalid_theme"
 
         fun isValidEntityId(id: String): Boolean {
             val dot = id.indexOf('.')

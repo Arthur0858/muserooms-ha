@@ -114,5 +114,13 @@
     "hide_ha_strip": false
   },
   "realtime": "auto",
-  "offline_cache": true
+  "offline_cache": true,
+  "trends": true,
+  "theme": "auto",
+  "language": "auto",
+  "daily_summary": {
+    "enabled": false,
+    "time": "21:30",
+    "speak": false
+  }
 }

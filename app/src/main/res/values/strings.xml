@@ -478,4 +478,23 @@
     <string name="ha_wizard_ws_ok">Realtime push is available</string>
     <string name="ha_wizard_ws_failed">This URL does not support WebSocket (common with some reverse proxies); switched to polling mode.</string>
     <string name="ha_wizard_open_editor">Open dashboard editor</string>
+    <string name="ha_daily_summary_btn">Summary</string>
+    <string name="ha_daily_summary_title">Today\'s summary</string>
+    <string name="ha_daily_summary_empty">No climate or appliance records yet today.</string>
+    <string name="ha_editor_section_trends_summary">Trends &amp; daily summary</string>
+    <string name="ha_editor_trends">Show climate trends &amp; sparklines</string>
+    <string name="ha_editor_daily_summary">Enable daily summary</string>
+    <string name="ha_editor_daily_summary_time">Summary time (HH:mm)</string>
+    <string name="ha_editor_daily_summary_apply">Set</string>
+    <string name="ha_editor_daily_summary_speak">Speak daily summary</string>
+    <string name="ha_editor_invalid_time">Invalid time format (use HH:mm, e.g. 21:30)</string>
+    <string name="ha_editor_err_invalid_summary_time">Invalid daily summary time (use HH:mm)</string>
+    <string name="ha_editor_theme_auto">Auto</string>
+    <string name="ha_editor_theme_dark">Dark</string>
+    <string name="ha_editor_theme_light">Light</string>
+    <string name="ha_editor_theme_high_contrast">High contrast</string>
+    <string name="ha_editor_err_invalid_theme">Invalid theme mode</string>
+    <string name="ha_climate_target_label">Target: %1$s</string>
+    <string name="ha_climate_target_unknown">--</string>
+    <string name="ha_climate_target_set_failed">Failed to set temperature: %1$s</string>
 </resources>

@@ -150,4 +150,23 @@
     <string name="ha_wizard_ws_ok">即時推送可用</string>
     <string name="ha_wizard_ws_failed">此網址不支援 WebSocket（常見於部分反向代理），已改為輪詢模式</string>
     <string name="ha_wizard_open_editor">開啟看板編輯器</string>
+    <string name="ha_daily_summary_btn">今日摘要</string>
+    <string name="ha_daily_summary_title">今日摘要</string>
+    <string name="ha_daily_summary_empty">今日尚無溫濕度或家電紀錄。</string>
+    <string name="ha_editor_section_trends_summary">趨勢與每日摘要</string>
+    <string name="ha_editor_trends">顯示溫濕度趨勢與迷你圖</string>
+    <string name="ha_editor_daily_summary">啟用每日摘要</string>
+    <string name="ha_editor_daily_summary_time">摘要時間（HH:mm）</string>
+    <string name="ha_editor_daily_summary_apply">套用</string>
+    <string name="ha_editor_daily_summary_speak">語音播報每日摘要</string>
+    <string name="ha_editor_invalid_time">時間格式不正確（請輸入 HH:mm，例如 21:30）</string>
+    <string name="ha_editor_err_invalid_summary_time">每日摘要時間格式不正確（請使用 HH:mm）</string>
+    <string name="ha_editor_theme_auto">自動</string>
+    <string name="ha_editor_theme_dark">深色</string>
+    <string name="ha_editor_theme_light">淺色</string>
+    <string name="ha_editor_theme_high_contrast">高對比</string>
+    <string name="ha_editor_err_invalid_theme">無效的主題模式</string>
+    <string name="ha_climate_target_label">目標溫度：%1$s</string>
+    <string name="ha_climate_target_unknown">--</string>
+    <string name="ha_climate_target_set_failed">設定溫度失敗：%1$s</string>
 </resources>

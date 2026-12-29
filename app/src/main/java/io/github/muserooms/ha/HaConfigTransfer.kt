@@ -56,6 +56,10 @@ object HaConfigTransfer {
         "climate_sensors",
         "realtime",
         "offline_cache",
+        "trends",
+        "daily_summary",
+        "theme",
+        "language",
     )
 
     private val SECRET_KEY_PARTS = listOf(
@@ -147,6 +151,21 @@ object HaConfigTransfer {
         if (config.climateSensors.isNotEmpty()) root.put("climate_sensors", JSONArray(config.climateSensors)) else root.remove("climate_sensors")
         root.put("realtime", if (config.realtime.trim().equals("off", ignoreCase = true)) "off" else HaDashboardConfig.DEFAULT_REALTIME)
         root.put("offline_cache", config.offlineCache)
+        root.put("trends", config.trends)
+        root.put("theme", HaTheme.normalize(config.theme))
+        root.put("language", HaLocale.normalizeConfig(config.language))
+        val ds = config.dailySummary
+        if (ds != HaDailySummaryConfig() || root.has("daily_summary")) {
+            root.put(
+                "daily_summary",
+                JSONObject()
+                    .put("enabled", ds.enabled)
+                    .put("time", HaDailySummaryConfig.normalizeTime(ds.time))
+                    .put("speak", ds.speak),
+            )
+        } else {
+            root.remove("daily_summary")
+        }
         val bg = config.batteryGuard
         if (bg.enabled || bg.batteryEntity.isNotEmpty() || bg.plugEntity.isNotEmpty() || bg.announce || root.has("battery_guard")) {
             val bgObj = root.optJSONObject("battery_guard") ?: JSONObject()
@@ -346,6 +365,27 @@ object HaConfigTransfer {
         }
         if (root.has("offline_cache") && root.opt("offline_cache") !is Boolean) {
             return "offline_cache must be a boolean"
+        }
+        if (root.has("trends") && root.opt("trends") !is Boolean) {
+            return "trends must be a boolean"
+        }
+        if (root.has("theme") && root.opt("theme") !is String) {
+            return "theme must be a string"
+        }
+        if (root.has("language") && root.opt("language") !is String) {
+            return "language must be a string"
+        }
+        if (root.has("daily_summary")) {
+            val ds = root.optJSONObject("daily_summary") ?: return "daily_summary must be an object"
+            if (ds.has("enabled") && ds.opt("enabled") !is Boolean) {
+                return "daily_summary.enabled must be a boolean"
+            }
+            if (ds.has("speak") && ds.opt("speak") !is Boolean) {
+                return "daily_summary.speak must be a boolean"
+            }
+            if (ds.has("time") && ds.opt("time") !is String) {
+                return "daily_summary.time must be a string"
+            }
         }
         return null
     }

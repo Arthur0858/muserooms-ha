@@ -61,6 +61,14 @@ data class HaDashboardConfig(
     val realtime: String = DEFAULT_REALTIME,
     /** Whether to persist the last known entity states locally for offline startup. */
     val offlineCache: Boolean = true,
+    /** Whether to show climate trend arrows, sparklines, and backfill via HA history API. */
+    val trends: Boolean = true,
+    /** Optional daily summary card configuration (disabled by default). */
+    val dailySummary: HaDailySummaryConfig = HaDailySummaryConfig(),
+    /** Panel theme: "auto" (default), "dark", "light", or "high_contrast". */
+    val theme: String = DEFAULT_THEME,
+    /** HA panel language override: "auto" (default), "en", "zh-TW", or "ja". */
+    val language: String = DEFAULT_LANGUAGE,
 ) {
     /** A copy of this dashboard with [buttons] replaced (used by the in-app button picker). */
     fun withButtons(buttons: List<HaButton>): HaDashboardConfig = copy(buttons = buttons)
@@ -72,6 +80,8 @@ data class HaDashboardConfig(
         const val MIN_CLOCK_SCALE = 0.8f
         const val MAX_CLOCK_SCALE = 1.6f
         const val DEFAULT_REALTIME = "auto"
+        const val DEFAULT_THEME = HaTheme.AUTO
+        const val DEFAULT_LANGUAGE = HaLocale.AUTO
         val DEFAULT_ANNOUNCE_STATES: Set<String> = linkedSetOf("finished", "complete", "done")
         val ALLOWED_ACTIONS: Set<String> = linkedSetOf(
             "auto", "turn_on", "turn_off", "toggle",
@@ -153,6 +163,10 @@ data class HaDashboardConfig(
                 DEFAULT_REALTIME
             }
             val offlineCache = root.optBoolean("offline_cache", true)
+            val trends = root.optBoolean("trends", true)
+            val dailySummary = parseDailySummary(root.optJSONObject("daily_summary"))
+            val theme = HaTheme.normalize(root.optString("theme", DEFAULT_THEME))
+            val language = HaLocale.normalizeConfig(root.optString("language", DEFAULT_LANGUAGE))
             return HaDashboardConfig(
                 buttons = buttons,
                 appliances = appliances,
@@ -175,6 +189,20 @@ data class HaDashboardConfig(
                 climateSensors = climateSensors,
                 realtime = realtime,
                 offlineCache = offlineCache,
+                trends = trends,
+                dailySummary = dailySummary,
+                theme = theme,
+                language = language,
+            )
+        }
+
+        /** Parses the optional "daily_summary" object; missing or invalid values fall back to defaults. */
+        fun parseDailySummary(o: JSONObject?): HaDailySummaryConfig {
+            if (o == null) return HaDailySummaryConfig()
+            return HaDailySummaryConfig(
+                enabled = (o.opt("enabled") as? Boolean) ?: false,
+                time = HaDailySummaryConfig.normalizeTime(o.opt("time") as? String),
+                speak = (o.opt("speak") as? Boolean) ?: false,
             )
         }
 
@@ -275,6 +303,21 @@ data class HaDashboardConfig(
             if (config.climateSensors.isNotEmpty()) root.put("climate_sensors", JSONArray(config.climateSensors)) else root.remove("climate_sensors")
             root.put("realtime", if (config.realtime.trim().equals("off", ignoreCase = true)) "off" else DEFAULT_REALTIME)
             root.put("offline_cache", config.offlineCache)
+            root.put("trends", config.trends)
+            root.put("theme", HaTheme.normalize(config.theme))
+            root.put("language", HaLocale.normalizeConfig(config.language))
+            val ds = config.dailySummary
+            if (ds != HaDailySummaryConfig() || root.has("daily_summary")) {
+                root.put(
+                    "daily_summary",
+                    JSONObject()
+                        .put("enabled", ds.enabled)
+                        .put("time", HaDailySummaryConfig.normalizeTime(ds.time))
+                        .put("speak", ds.speak),
+                )
+            } else {
+                root.remove("daily_summary")
+            }
             val bg = config.batteryGuard
             if (bg.enabled || bg.batteryEntity.isNotEmpty() || bg.plugEntity.isNotEmpty() || bg.announce || root.has("battery_guard")) {
                 val bgObj = root.optJSONObject("battery_guard") ?: JSONObject()

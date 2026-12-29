@@ -50,6 +50,41 @@ object HaApi {
     fun entityBody(entityId: String): String = JSONObject().put("entity_id", entityId).toString()
     fun scriptBody(entityId: String): String = entityBody(entityId)
 
+    /** Builds the `climate.set_temperature` service call and JSON body for [entityId] and [target]. */
+    fun setTemperatureCall(entityId: String, target: Double): Pair<HaServiceCall, String> {
+        val call = HaServiceCall("climate", "set_temperature")
+        val body = JSONObject()
+            .put("entity_id", entityId)
+            .put("temperature", target)
+            .toString()
+        return call to body
+    }
+
+    /** Calls `climate.set_temperature` for [entityId] with [target]. */
+    fun setTemperature(base: String, token: String, entityId: String, target: Double): HaResult {
+        val (call, body) = setTemperatureCall(entityId, target)
+        return request("POST", serviceUrl(base, call), token, body)
+    }
+
+    /**
+     * Adjusts a climate target temperature by `delta * step`, rounding to the nearest [step] and
+     * clamping within `[min, max]`. Returns null when [current] is null or non-finite.
+     */
+    fun adjustTarget(
+        current: Double?,
+        step: Double,
+        delta: Int,
+        min: Double = 7.0,
+        max: Double = 35.0,
+    ): Double? {
+        if (current == null || !current.isFinite()) return null
+        val effectiveStep = if (step.isFinite() && step > 0.0) step else 1.0
+        val raw = current + delta * effectiveStep
+        val snapped = kotlin.math.round(raw / effectiveStep) * effectiveStep
+        val cleaned = kotlin.math.round(snapped * 1000.0) / 1000.0
+        return cleaned.coerceIn(min, max)
+    }
+
     /**
      * Maps a button's entity domain and configured action to the service to call.
      * script.* / scene.* -> turn_on; switch/light/input_boolean/fan -> toggle (or turn_on / turn_off);
@@ -215,6 +250,8 @@ object HaApi {
         val id = o.optString("entity_id").trim()
         if (id.isEmpty()) return null
         val a = o.optJSONObject("attributes") ?: JSONObject()
+        val targetTemp = optFiniteDouble(a, "temperature")
+        val targetStep = optFiniteDouble(a, "target_temp_step")?.takeIf { it > 0.0 }
         return HaEntity(
             entityId = id,
             state = o.optString("state"),
@@ -222,7 +259,20 @@ object HaApi {
             unit = a.optString("unit_of_measurement"),
             deviceClass = a.optString("device_class"),
             lastChangedMillis = parseIsoMillis(o.opt("last_changed") as? String),
+            targetTemp = targetTemp,
+            targetStep = targetStep,
         )
+    }
+
+    private fun optFiniteDouble(obj: JSONObject, key: String): Double? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val raw = obj.opt(key)
+        val v = when (raw) {
+            is Number -> raw.toDouble()
+            is String -> raw.trim().toDoubleOrNull()
+            else -> null
+        }
+        return v?.takeIf { it.isFinite() }
     }
 
     /** Parses GET /api/states/{entity_id}; returns null when the body is not a valid entity JSON object. */
@@ -251,4 +301,6 @@ data class HaEntity(
     val unit: String,
     val deviceClass: String,
     val lastChangedMillis: Long? = null,
+    val targetTemp: Double? = null,
+    val targetStep: Double? = null,
 )

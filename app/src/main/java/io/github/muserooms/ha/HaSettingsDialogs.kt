@@ -334,7 +334,7 @@ object HaSettingsDialogs {
             connected = HaRealtimeStatus.connected,
             lastEventAtMs = HaRealtimeStatus.lastEventAtMs,
             nowMs = System.currentTimeMillis(),
-            chinese = java.util.Locale.getDefault().language.equals("zh", ignoreCase = true),
+            chinese = HaLocale.isChinese(HaLocale.pick(dash.language, java.util.Locale.getDefault())),
         )
         else -> key
     }

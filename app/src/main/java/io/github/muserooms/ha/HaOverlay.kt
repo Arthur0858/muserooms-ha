@@ -6,7 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Color
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -29,6 +29,7 @@ import io.github.muserooms.R
 import io.github.muserooms.service.MuseRoomsRuntime
 import io.github.muserooms.service.ScreenStage
 import java.io.File
+import java.time.ZoneId
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
@@ -52,6 +53,8 @@ class HaOverlay(private val activity: Activity) {
 
     private var dashboard = HaDashboardConfig.EMPTY
     private var dashboardStamp = Long.MIN_VALUE
+    private var palette: HaPalette = HaTheme.DARK
+    private var uiContext: Context = activity
     /** Last known states by entity id, for button highlighting and toggle speech. */
     private var lastStates: Map<String, HaEntity> = emptyMap()
     private val flashing = HashSet<TextView>()
@@ -67,6 +70,9 @@ class HaOverlay(private val activity: Activity) {
         }
     }
     private val statusBar = TextView(activity)
+    private lateinit var summaryCard: LinearLayout
+    private lateinit var summaryBody: TextView
+    private lateinit var trendsContainer: LinearLayout
     private lateinit var grid: LinearLayout
     private val buttons = mutableListOf<TextView>()
 
@@ -123,6 +129,14 @@ class HaOverlay(private val activity: Activity) {
     private var showingCached = false
     private var cacheLoadInFlight = false
     private var lastGuardRunAtMs = 0L
+    private val climateHistory = HaClimateHistory()
+    private val applianceLog = HaApplianceLog()
+    private var lastHistorySavedAtMs = 0L
+    private val lastBackfillAtMs = HashMap<String, Long>()
+    private var backfillInFlight = false
+    private var lastSummaryShownDay: String? = null
+    private var summaryDismissedDay: String? = null
+    private var summaryPendingShow = false
     private var nextRetryAtMs = 0L
     private var lastErrorText = ""
     private var lastErrorTransient = false
@@ -135,6 +149,8 @@ class HaOverlay(private val activity: Activity) {
     init {
         dashboard = HaDashboardConfig.load(activity)
         dashboardStamp = stamp()
+        palette = resolvePalette(dashboard)
+        uiContext = resolveUiContext(dashboard)
         buildCorner()
         buildPanel()
         root.addView(corner, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
@@ -150,6 +166,7 @@ class HaOverlay(private val activity: Activity) {
         } else {
             deleteCacheAsync()
         }
+        loadHistoryAndLogAsync()
         onConfigChanged()
     }
 
@@ -203,12 +220,28 @@ class HaOverlay(private val activity: Activity) {
         if (force || stamp() != dashboardStamp) reloadDashboard(force = true)
     }
 
+    private fun isSystemNight(): Boolean =
+        (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private fun resolvePalette(cfg: HaDashboardConfig = dashboard): HaPalette =
+        HaTheme.resolve(cfg.theme, isSystemNight())
+
+    private fun resolveUiContext(cfg: HaDashboardConfig = dashboard): Context =
+        HaLocale.createLocalizedContext(activity, cfg.language)
+
+    private fun str(resId: Int, vararg args: Any): String =
+        if (args.isEmpty()) uiContext.getString(resId) else uiContext.getString(resId, *args)
+
     private fun reloadDashboard(force: Boolean) {
         val s = stamp()
         if (!force && s == dashboardStamp) return
         dashboardStamp = s
         val before = dashboard
         dashboard = HaDashboardConfig.load(activity)
+        val nextPalette = resolvePalette(dashboard)
+        val appearanceChanged = dashboard.theme != before.theme ||
+            nextPalette != palette ||
+            dashboard.language != before.language
         if (dashboard.appliances != before.appliances) alerts.reset()
         if (!dashboard.offlineCache) {
             deleteCacheAsync()
@@ -217,10 +250,21 @@ class HaOverlay(private val activity: Activity) {
         }
         HaDashboardReload.consumePending()
         applyBurnInShift()
-        buildButtons()
+        if (appearanceChanged) {
+            palette = nextPalette
+            uiContext = resolveUiContext(dashboard)
+            applyCornerAppearance()
+            val wasOpen = panelOpen
+            panel.removeAllViews()
+            buildPanel()
+            if (wasOpen) panel.visibility = View.VISIBLE
+        } else {
+            buildButtons()
+        }
         applyButtonStates()
+        renderTrendsSection(dashboard)
         updateCornerVisibility()
-        if (panelOpen && dashboard.buttons.isEmpty()) statusBar.text = activity.getString(R.string.ha_no_buttons)
+        if (panelOpen && dashboard.buttons.isEmpty()) statusBar.text = str(R.string.ha_no_buttons)
         wsBackoff.reset()
         stopRealtime()
         if (resumed && config.hasToken) {
@@ -242,7 +286,7 @@ class HaOverlay(private val activity: Activity) {
     private fun text(value: String, sizeSp: Float, bold: Boolean = false) = TextView(activity).apply {
         text = value
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
-        setTextColor(Color.WHITE)
+        setTextColor(palette.text)
         if (bold) typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER
         includeFontPadding = false
@@ -253,9 +297,7 @@ class HaOverlay(private val activity: Activity) {
         corner.gravity = Gravity.CENTER_VERTICAL
         chip.apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(0xFFE6ECFF.toInt())
             setPadding(dp(10), 0, dp(10), 0)
-            background = rounded(0x9910172E.toInt(), 14f)
             maxLines = 1
             maxWidth = dp(520)
             ellipsize = TextUtils.TruncateAt.END
@@ -263,47 +305,107 @@ class HaOverlay(private val activity: Activity) {
             visibility = View.GONE
         }
         pill.apply {
-            text = "⌂ " + activity.getString(R.string.ha_panel_title)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setPadding(dp(12), 0, dp(12), 0)
-            background = rounded(0xB31E2A4A.toInt(), 16f, 0x55FFFFFF)
-            contentDescription = activity.getString(R.string.ha_panel_title)
             setOnClickListener { openPanel() }
         }
+        applyCornerAppearance()
         corner.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, dp(28)).apply { marginEnd = dp(6) })
         corner.addView(pill, LinearLayout.LayoutParams(WRAP_CONTENT, dp(32)))
     }
 
+    private fun applyCornerAppearance() {
+        chip.setTextColor(HaTheme.textOn(palette.chipBg, palette))
+        chip.background = rounded(palette.chipBg, 14f)
+        pill.text = "⌂ " + str(R.string.ha_panel_title)
+        pill.setTextColor(HaTheme.textOn(palette.idle, palette))
+        pill.background = rounded(
+            HaTheme.withAlpha(palette.idle, 0xCC),
+            16f,
+            HaTheme.withAlpha(palette.text, 0x55),
+        )
+        pill.contentDescription = str(R.string.ha_panel_title)
+    }
+
     private fun buildPanel() {
-        panel.setBackgroundColor(0xFF0E1428.toInt())
+        panel.setBackgroundColor(palette.panelBg)
         panel.visibility = View.GONE
         panel.isClickable = true
         panel.isFocusable = true
+
+        val subtleFill = HaTheme.withAlpha(palette.text, 0x1F)
+        val subtleStroke = HaTheme.withAlpha(palette.text, 0x33)
 
         val column = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(10))
         }
         val top = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(text(activity.getString(R.string.ha_panel_title), 18f, true), LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT).apply { marginEnd = dp(12) })
+        top.addView(text(str(R.string.ha_panel_title), 18f, true), LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT).apply { marginEnd = dp(12) })
         statusBar.apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(0xFFB4C1DF.toInt())
+            setTextColor(palette.textMuted)
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
+        (statusBar.parent as? ViewGroup)?.removeView(statusBar)
         top.addView(statusBar, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-        val back = text(activity.getString(R.string.ha_back_to_standby), 15f, true).apply {
+        val summaryBtn = text(str(R.string.ha_daily_summary_btn), 13f, true).apply {
+            setPadding(dp(12), 0, dp(12), 0)
+            background = rounded(subtleFill, 16f, subtleStroke)
+            setOnClickListener { toggleSummaryCard() }
+        }
+        top.addView(summaryBtn, LinearLayout.LayoutParams(WRAP_CONTENT, dp(34)).apply { marginStart = dp(8) })
+        val back = text(str(R.string.ha_back_to_standby), 15f, true).apply {
             setPadding(dp(16), 0, dp(16), 0)
-            background = rounded(0x1FFFFFFF, 18f, 0x33FFFFFF)
+            background = rounded(subtleFill, 18f, subtleStroke)
             setOnClickListener { closePanel() }
         }
-        top.addView(back, LinearLayout.LayoutParams(WRAP_CONTENT, dp(36)).apply { marginStart = dp(10) })
+        top.addView(back, LinearLayout.LayoutParams(WRAP_CONTENT, dp(36)).apply { marginStart = dp(8) })
         column.addView(top, LinearLayout.LayoutParams(MATCH_PARENT, dp(40)))
+
+        summaryCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(palette.idle, 12f, HaTheme.withAlpha(palette.activeStroke, 0x66))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            visibility = View.GONE
+        }
+        val summaryHeader = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val summaryTextColor = HaTheme.textOn(palette.idle, palette)
+        summaryHeader.addView(
+            text(str(R.string.ha_daily_summary_title), 14f, true).apply {
+                setTextColor(summaryTextColor)
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f),
+        )
+        val summaryClose = text("✕", 14f, true).apply {
+            setTextColor(summaryTextColor)
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            background = rounded(HaTheme.withAlpha(summaryTextColor, 0x22), 10f)
+            setOnClickListener { dismissSummaryCard() }
+        }
+        summaryHeader.addView(summaryClose, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        summaryBody = TextView(activity).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextColor(summaryTextColor)
+            setPadding(0, dp(4), 0, 0)
+        }
+        summaryCard.addView(summaryHeader, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        summaryCard.addView(summaryBody, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        column.addView(summaryCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+
+        trendsContainer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        column.addView(trendsContainer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
 
         grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         column.addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(4) })
@@ -318,7 +420,7 @@ class HaOverlay(private val activity: Activity) {
         flashing.clear()
         val list = dashboard.buttons
         if (list.isEmpty()) {
-            grid.addView(text(activity.getString(R.string.ha_no_buttons), 16f).apply { setTextColor(0xFFB4C1DF.toInt()) },
+            grid.addView(text(str(R.string.ha_no_buttons), 16f).apply { setTextColor(palette.textMuted) },
                 LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             return
         }
@@ -329,6 +431,8 @@ class HaOverlay(private val activity: Activity) {
         }
         val rows = (list.size + cols - 1) / cols
         val size = if (rows <= 3) 22f else 18f
+        val idleStroke = HaTheme.withAlpha(palette.text, 0x33)
+        val idleText = HaTheme.textOn(palette.idle, palette)
         for (r in 0 until rows) {
             val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             for (c in 0 until cols) {
@@ -343,7 +447,8 @@ class HaOverlay(private val activity: Activity) {
                 }
                 val b = list[i]
                 val btn = text(b.label, size, true).apply {
-                    background = rounded(COLOR_IDLE, 14f, 0x33FFFFFF)
+                    setTextColor(idleText)
+                    background = rounded(palette.idle, 14f, idleStroke)
                     setOnClickListener { onButtonClick(this, b) }
                     setOnLongClickListener {
                         showButtonDetails(b)
@@ -359,11 +464,20 @@ class HaOverlay(private val activity: Activity) {
 
     /** Highlights buttons whose tracked entity is active (see [HaButtonState.isActive]). */
     private fun applyButtonStates() {
+        val idleStroke = HaTheme.withAlpha(palette.text, 0x33)
+        val idleText = HaTheme.textOn(palette.idle, palette)
+        val activeText = HaTheme.textOn(palette.active, palette)
         dashboard.buttons.forEachIndexed { i, b ->
             val btn = buttons.getOrNull(i) ?: return@forEachIndexed
             if (btn in flashing) return@forEachIndexed
             val active = HaButtonState.isActive(b, lastStates)
-            btn.background = if (active) rounded(COLOR_ACTIVE, 14f, COLOR_ACTIVE_STROKE) else rounded(COLOR_IDLE, 14f, 0x33FFFFFF)
+            if (active) {
+                btn.background = rounded(palette.active, 14f, palette.activeStroke)
+                btn.setTextColor(activeText)
+            } else {
+                btn.background = rounded(palette.idle, 14f, idleStroke)
+                btn.setTextColor(idleText)
+            }
         }
     }
 
@@ -428,8 +542,8 @@ class HaOverlay(private val activity: Activity) {
         applyNightMode()
         dashboard.buttons.forEachIndexed { i, b -> buttons.getOrNull(i)?.let { it.text = b.label; it.alpha = 1f; it.isEnabled = true } }
         statusBar.text = when {
-            !config.hasToken -> activity.getString(R.string.ha_no_token_hint)
-            dashboard.buttons.isEmpty() -> activity.getString(R.string.ha_no_buttons)
+            !config.hasToken -> str(R.string.ha_no_token_hint)
+            dashboard.buttons.isEmpty() -> str(R.string.ha_no_buttons)
             lastErrorText.isNotEmpty() -> buildDisconnectLine()
             showingCached && lastStates.isNotEmpty() -> {
                 val refTimeMs = HaRealtimePolicy.cacheReferenceTimeMs(lastSuccessAtMs, cachedSavedAtMs)
@@ -438,32 +552,39 @@ class HaOverlay(private val activity: Activity) {
                 } else {
                     null
                 }
-                val cachedLine = HaStatus.line(lastStates.values.toList(), dashboard, HaTexts.sensorOffline(activity))
+                val cachedLine = HaStatus.line(lastStates.values.toList(), dashboard, HaTexts.sensorOffline(uiContext))
                 val guardLine = formatBatteryGuardStatus(dashboard.batteryGuard, lastStates)
                 val baseLine = listOfNotNull(cachedLine.takeIf { it.isNotEmpty() }, guardLine).joinToString(" ｜ ")
                 HaLiveLabel.decorate(
-                    line = baseLine.ifEmpty { activity.getString(R.string.ha_connected_no_status) },
+                    line = baseLine.ifEmpty { str(R.string.ha_connected_no_status) },
                     live = false,
                     cachedAge = age,
-                    livePrefix = activity.getString(R.string.ha_realtime_live),
-                    cachePrefixFormat = activity.getString(R.string.ha_offline_cache_prefix),
+                    livePrefix = str(R.string.ha_realtime_live),
+                    cachePrefixFormat = str(R.string.ha_offline_cache_prefix),
                 )
             }
-            else -> activity.getString(R.string.ha_loading)
+            else -> str(R.string.ha_loading)
         }
         if (lastErrorText.isNotEmpty() && lastErrorTransient) startCountdown()
         if (!wizardOffered && HaSetupWizard.shouldOffer(config.hasToken, dashboard.buttons.size, config.setupWizardDismissed)) {
             wizardOffered = true
             if (!activity.isFinishing && !activity.isDestroyed) {
                 AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle(R.string.ha_wizard_offer_title)
-                    .setMessage(R.string.ha_wizard_offer_message)
-                    .setPositiveButton(R.string.ha_wizard_start) { _, _ ->
+                    .setTitle(str(R.string.ha_wizard_offer_title))
+                    .setMessage(str(R.string.ha_wizard_offer_message))
+                    .setPositiveButton(str(R.string.ha_wizard_start)) { _, _ ->
                         HaSettingsDialogs.startSetupWizard(activity) { reloadDashboard(force = true) }
                     }
-                    .setNegativeButton(R.string.ha_wizard_later, null)
+                    .setNegativeButton(str(R.string.ha_wizard_later), null)
                     .show()
             }
+        }
+        renderTrendsSection(dashboard)
+        if (summaryPendingShow) {
+            summaryPendingShow = false
+            showSummaryCard(dashboard)
+        } else {
+            checkDailySummary(dashboard)
         }
         refreshStatus()
         armAutoClose()
@@ -546,6 +667,9 @@ class HaOverlay(private val activity: Activity) {
                         HaRealtimeStatus.lastEventAtMs = System.currentTimeMillis()
                         if (!HaStateMerge.isRelevant(entityId, dashboard)) return@post
                         lastStates = HaStateMerge.apply(lastStates, entityId, entity)
+                        if (entity != null && (HaStatus.isTemperature(entity) || HaStatus.isHumidity(entity))) {
+                            climateHistory.addState(entity, System.currentTimeMillis())
+                        }
                         onStatesUpdated(fromRealtime = true)
                     }
                 }
@@ -557,7 +681,7 @@ class HaOverlay(private val activity: Activity) {
                         realtimeConnected = false
                         HaRealtimeStatus.connected = false
                         if (lastStates.isNotEmpty() && lastErrorText.isEmpty()) {
-                            val line = HaStatus.line(lastStates.values.toList(), dashboard, HaTexts.sensorOffline(activity))
+                            val line = HaStatus.line(lastStates.values.toList(), dashboard, HaTexts.sensorOffline(uiContext))
                             renderStatusDisplay(line, dashboard, cachedAge = null)
                         }
                         scheduleNextPoll()
@@ -591,7 +715,7 @@ class HaOverlay(private val activity: Activity) {
         val base = config.url
         val token = config.token
         val cfg = dashboard
-        val offlineLabel = HaTexts.sensorOffline(activity)
+        val offlineLabel = HaTexts.sensorOffline(uiContext)
         statusInFlight = true
         io.execute {
             val res = HaApi.getStates(base, token)
@@ -607,7 +731,7 @@ class HaOverlay(private val activity: Activity) {
                 if (res.ok) backoff.onSuccess() else backoff.onFailure(transient)
                 val delayMs = scheduleNextPoll()
                 if (!res.ok) {
-                    lastErrorText = HaTexts.message(activity, res)
+                    lastErrorText = HaTexts.message(uiContext, res)
                     lastErrorTransient = transient
                     nextRetryAtMs = if (transient) System.currentTimeMillis() + delayMs else 0L
                     if (panelOpen) {
@@ -631,8 +755,8 @@ class HaOverlay(private val activity: Activity) {
                                 line = baseLine,
                                 live = false,
                                 cachedAge = age,
-                                livePrefix = activity.getString(R.string.ha_realtime_live),
-                                cachePrefixFormat = activity.getString(R.string.ha_offline_cache_prefix),
+                                livePrefix = str(R.string.ha_realtime_live),
+                                cachePrefixFormat = str(R.string.ha_offline_cache_prefix),
                             )
                         }
                         chip.text = chipText
@@ -664,14 +788,31 @@ class HaOverlay(private val activity: Activity) {
         main.removeCallbacks(countdownTick)
 
         val stateList = lastStates.values.toList()
-        val statusLine = precomputedStatusLine ?: HaStatus.line(stateList, cfg, HaTexts.sensorOffline(activity))
+        if (!fromRealtime) {
+            for (e in stateList) {
+                if (HaStatus.isTemperature(e) || HaStatus.isHumidity(e)) {
+                    climateHistory.addState(e, nowMs)
+                }
+            }
+        }
+        val statusLine = HaStatus.lineWithTrends(
+            states = stateList,
+            config = cfg,
+            offlineLabel = HaTexts.sensorOffline(uiContext),
+            history = climateHistory,
+            nowMs = nowMs,
+        )
 
         applyButtonStates()
         renderStatusDisplay(statusLine, cfg, cachedAge = null)
+        renderTrendsSection(cfg)
         announceFinished(stateList, cfg)
+        checkDailySummary(cfg)
         applyBurnInShift()
         updateCornerVisibility()
         maybeSaveCache(cfg)
+        maybeSaveHistory(nowMs)
+        maybeBackfillHistory(cfg, stateList, nowMs)
 
         if (cfg.batteryGuard.active && (!fromRealtime || HaGuardThrottle.shouldRun(lastGuardRunAtMs, nowMs))) {
             lastGuardRunAtMs = nowMs
@@ -687,10 +828,10 @@ class HaOverlay(private val activity: Activity) {
         val guardLine = formatBatteryGuardStatus(cfg.batteryGuard, lastStates)
         val baseLine = listOfNotNull(statusLine.takeIf { it.isNotEmpty() }, guardLine).joinToString(" ｜ ")
         val live = realtimeConnected && cachedAge == null
-        val livePrefix = activity.getString(R.string.ha_realtime_live)
-        val cachePrefixFormat = activity.getString(R.string.ha_offline_cache_prefix)
+        val livePrefix = str(R.string.ha_realtime_live)
+        val cachePrefixFormat = str(R.string.ha_offline_cache_prefix)
         if (panelOpen && dashboard.buttons.isNotEmpty()) {
-            val panelBase = baseLine.ifEmpty { activity.getString(R.string.ha_connected_no_status) }
+            val panelBase = baseLine.ifEmpty { str(R.string.ha_connected_no_status) }
             statusBar.text = HaLiveLabel.decorate(panelBase, live, cachedAge, livePrefix, cachePrefixFormat)
         }
         val chipText = if (baseLine.isEmpty()) {
@@ -706,7 +847,7 @@ class HaOverlay(private val activity: Activity) {
         if (!dashboard.offlineCache || lastStates.isNotEmpty() || cacheLoadInFlight || io.isShutdown) return
         val cacheFile = File(activity.filesDir, HaStateCache.RELATIVE_PATH)
         val cfg = dashboard
-        val offlineLabel = HaTexts.sensorOffline(activity)
+        val offlineLabel = HaTexts.sensorOffline(uiContext)
         cacheLoadInFlight = true
         io.execute {
             val cached = HaStateCache.load(cacheFile)
@@ -756,6 +897,243 @@ class HaOverlay(private val activity: Activity) {
         }
     }
 
+    // ---- Climate history, sparklines & daily summary ----
+
+    private fun loadHistoryAndLogAsync() {
+        if (io.isShutdown) return
+        val historyFile = File(activity.filesDir, HaClimateHistory.RELATIVE_PATH)
+        val logFile = File(activity.filesDir, HaApplianceLog.RELATIVE_PATH)
+        io.execute {
+            val loadedHistory = HaClimateHistory.load(historyFile)
+            val nowMs = System.currentTimeMillis()
+            val mergedMap = LinkedHashMap<String, List<HaSample>>()
+            for (id in loadedHistory.entities()) {
+                mergedMap[id] = loadedHistory.series(id, nowMs)
+            }
+            if (mergedMap.isNotEmpty()) {
+                climateHistory.merge(mergedMap)
+            }
+            val loadedLog = HaApplianceLog.load(logFile)
+            val zone = ZoneId.systemDefault()
+            for ((label, atMs) in loadedLog.entries(nowMs, zone)) {
+                applianceLog.record(label, atMs, zone)
+            }
+            main.post {
+                if (activity.isFinishing || activity.isDestroyed) return@post
+                if (lastStates.isNotEmpty()) {
+                    val stateList = lastStates.values.toList()
+                    val statusLine = HaStatus.lineWithTrends(
+                        states = stateList,
+                        config = dashboard,
+                        offlineLabel = HaTexts.sensorOffline(uiContext),
+                        history = climateHistory,
+                        nowMs = System.currentTimeMillis(),
+                    )
+                    renderStatusDisplay(statusLine, dashboard, cachedAge = null)
+                    renderTrendsSection(dashboard)
+                }
+            }
+        }
+    }
+
+    private fun maybeSaveHistory(nowMs: Long) {
+        if (io.isShutdown || climateHistory.entities().isEmpty()) return
+        if (lastHistorySavedAtMs > 0L && (nowMs - lastHistorySavedAtMs) < HISTORY_SAVE_INTERVAL_MS) return
+        lastHistorySavedAtMs = nowMs
+        val historyFile = File(activity.filesDir, HaClimateHistory.RELATIVE_PATH)
+        io.execute {
+            val ok = HaClimateHistory.save(historyFile, climateHistory)
+            if (!ok) {
+                Log.w(TAG, "Failed to save HA climate history")
+            }
+        }
+    }
+
+    private fun saveApplianceLogAsync() {
+        if (io.isShutdown) return
+        val logFile = File(activity.filesDir, HaApplianceLog.RELATIVE_PATH)
+        io.execute {
+            val ok = HaApplianceLog.save(logFile, applianceLog)
+            if (!ok) {
+                Log.w(TAG, "Failed to save HA appliance log")
+            }
+        }
+    }
+
+    private fun maybeBackfillHistory(cfg: HaDashboardConfig, stateList: List<HaEntity>, nowMs: Long) {
+        if (!cfg.trends || !config.hasToken || backfillInFlight || io.isShutdown) return
+        val rooms = HaStatus.climateRooms(stateList, cfg)
+        val candidates = rooms.flatMap { it.entityIds }.distinct()
+        if (candidates.isEmpty()) return
+        val needed = candidates.filter { id ->
+            val lastAttempt = lastBackfillAtMs[id] ?: 0L
+            (nowMs - lastAttempt) >= BACKFILL_COOLDOWN_MS && climateHistory.gaps(id, nowMs).isNotEmpty()
+        }
+        if (needed.isEmpty()) return
+        val startMs = needed.minOfOrNull { id ->
+            climateHistory.gaps(id, nowMs).firstOrNull()?.first ?: (nowMs - climateHistory.windowMs)
+        } ?: (nowMs - climateHistory.windowMs)
+        for (id in needed) {
+            lastBackfillAtMs[id] = nowMs
+        }
+        val base = config.url
+        val token = config.token
+        backfillInFlight = true
+        io.execute {
+            val res = HaHistoryApi.fetch(base, token, startMs, needed)
+            val parsed = if (res.ok) HaHistoryApi.parse(res.body) else emptyMap()
+            if (parsed.isNotEmpty()) {
+                climateHistory.merge(parsed)
+                val historyFile = File(activity.filesDir, HaClimateHistory.RELATIVE_PATH)
+                if (!HaClimateHistory.save(historyFile, climateHistory)) {
+                    Log.w(TAG, "Failed to persist backfilled HA climate history")
+                }
+            } else if (!res.ok) {
+                Log.w(TAG, "HA history backfill failed: ${res.message} (${res.code})")
+            }
+            main.post {
+                backfillInFlight = false
+                if (activity.isFinishing || activity.isDestroyed) return@post
+                if (parsed.isNotEmpty() && lastStates.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    lastHistorySavedAtMs = now
+                    val line = HaStatus.lineWithTrends(
+                        states = lastStates.values.toList(),
+                        config = dashboard,
+                        offlineLabel = HaTexts.sensorOffline(uiContext),
+                        history = climateHistory,
+                        nowMs = now,
+                    )
+                    renderStatusDisplay(line, dashboard, cachedAge = null)
+                    renderTrendsSection(dashboard)
+                }
+            }
+        }
+    }
+
+    private fun renderTrendsSection(cfg: HaDashboardConfig) {
+        trendsContainer.removeAllViews()
+        if (!cfg.trends || lastStates.isEmpty()) {
+            trendsContainer.visibility = View.GONE
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        val rooms = HaStatus.climateRooms(lastStates.values.toList(), cfg)
+        if (rooms.isEmpty()) {
+            trendsContainer.visibility = View.GONE
+            return
+        }
+        trendsContainer.visibility = View.VISIBLE
+        for (room in rooms) {
+            val tempSamples = room.tempEntity?.let { climateHistory.series(it.entityId, nowMs) }.orEmpty()
+            val humSamples = room.humidityEntity?.let { climateHistory.series(it.entityId, nowMs) }.orEmpty()
+            val primaryVals = if (tempSamples.isNotEmpty()) tempSamples.map { it.value } else humSamples.map { it.value }
+            val threshold = if (tempSamples.isNotEmpty()) 0.3 else 1.0
+            val arrow = if (primaryVals.size >= 2) HaSparkline.arrow(HaSparkline.trend(primaryVals, threshold)) else null
+            val blocks = if (primaryVals.size >= 2) HaSparkline.blocks(primaryVals, 8) else null
+            val labelText = listOfNotNull(
+                room.name,
+                room.tempText,
+                arrow,
+                blocks,
+                room.humidityText,
+            ).joinToString(" ").trim()
+
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(HaTheme.withAlpha(palette.text, 0x18), 8f)
+                setPadding(dp(10), dp(2), dp(8), dp(2))
+            }
+            val labelView = TextView(activity).apply {
+                text = labelText
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextColor(palette.text)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            val sparkView = HaSparklineView(activity).apply {
+                setPalette(palette)
+                setData(tempSamples, humSamples)
+            }
+            row.addView(labelView, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            row.addView(sparkView, LinearLayout.LayoutParams(dp(140), dp(40)).apply { marginStart = dp(8) })
+            trendsContainer.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(4) })
+        }
+    }
+
+    private fun buildSummaryLines(cfg: HaDashboardConfig, nowMs: Long, zone: ZoneId): List<String> {
+        val roomsMap = LinkedHashMap<String, List<String>>()
+        for (room in HaStatus.climateRooms(lastStates.values.toList(), cfg)) {
+            if (room.entityIds.isNotEmpty()) {
+                roomsMap[room.name] = room.entityIds
+            }
+        }
+        return HaDailySummary.build(
+            history = climateHistory,
+            rooms = roomsMap,
+            log = applianceLog.entries(nowMs, zone),
+            nowMs = nowMs,
+            zone = zone,
+            chinese = isZhLocale(),
+        )
+    }
+
+    private fun checkDailySummary(cfg: HaDashboardConfig) {
+        val ds = cfg.dailySummary
+        if (!ds.enabled) return
+        val nowMs = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        val today = HaApplianceLog.dayKey(nowMs, zone)
+        if (summaryDismissedDay == today) return
+        if (!HaDailySummary.isDue(ds.time, lastSummaryShownDay, nowMs, zone)) return
+        lastSummaryShownDay = today
+        val lines = buildSummaryLines(cfg, nowMs, zone)
+        if (panelOpen) {
+            showSummaryCardWithLines(lines)
+        } else {
+            summaryPendingShow = true
+        }
+        if (ds.speak && config.ttsEnabled && lines.isNotEmpty()) {
+            val nowTime = java.time.LocalTime.now()
+            if (!HaQuietHours.isQuiet(cfg.quietHours, nowTime.hour * 60 + nowTime.minute)) {
+                val sep = if (isZhLocale()) "。" else ". "
+                val spoken = lines.take(3).joinToString(sep)
+                val v = voice ?: HaVoice(activity).also { voice = it }
+                v.speak(spoken)
+            }
+        }
+    }
+
+    private fun toggleSummaryCard() {
+        armAutoClose()
+        if (summaryCard.visibility == View.VISIBLE) {
+            summaryCard.visibility = View.GONE
+        } else {
+            showSummaryCard(dashboard)
+        }
+    }
+
+    private fun showSummaryCard(cfg: HaDashboardConfig) {
+        val lines = buildSummaryLines(cfg, System.currentTimeMillis(), ZoneId.systemDefault())
+        showSummaryCardWithLines(lines)
+    }
+
+    private fun showSummaryCardWithLines(lines: List<String>) {
+        summaryBody.text = if (lines.isEmpty()) {
+            str(R.string.ha_daily_summary_empty)
+        } else {
+            lines.joinToString("\n")
+        }
+        summaryCard.visibility = View.VISIBLE
+    }
+
+    private fun dismissSummaryCard() {
+        armAutoClose()
+        summaryCard.visibility = View.GONE
+        summaryDismissedDay = HaApplianceLog.dayKey(System.currentTimeMillis(), ZoneId.systemDefault())
+    }
+
     private fun startCountdown() {
         main.removeCallbacks(countdownTick)
         main.postDelayed(countdownTick, 1000L)
@@ -770,8 +1148,8 @@ class HaOverlay(private val activity: Activity) {
             errorText = lastErrorText,
             retryInSec = retrySec,
             lastSuccessHm = lastHm,
-            retryLabel = { s -> activity.getString(R.string.ha_reconnecting_in, s) },
-            lastSuccessLabel = { hm -> activity.getString(R.string.ha_last_updated, hm) },
+            retryLabel = { s -> str(R.string.ha_reconnecting_in, s) },
+            lastSuccessLabel = { hm -> str(R.string.ha_last_updated, hm) },
         )
     }
 
@@ -784,10 +1162,10 @@ class HaOverlay(private val activity: Activity) {
         val snap = HaBatteryGuard.status(guard, states) ?: return null
         return HaBatteryGuard.formatStatus(
             status = snap,
-            batteryLabel = activity.getString(R.string.ha_guard_battery),
-            plugOnLabel = activity.getString(R.string.ha_guard_plug_on),
-            plugOffLabel = activity.getString(R.string.ha_guard_plug_off),
-            plugUnknownLabel = activity.getString(R.string.ha_guard_plug_unknown),
+            batteryLabel = str(R.string.ha_guard_battery),
+            plugOnLabel = str(R.string.ha_guard_plug_on),
+            plugOffLabel = str(R.string.ha_guard_plug_off),
+            plugUnknownLabel = str(R.string.ha_guard_plug_unknown),
         )
     }
 
@@ -819,7 +1197,7 @@ class HaOverlay(private val activity: Activity) {
     }
 
     private fun isZhLocale(): Boolean =
-        Locale.getDefault().language.equals("zh", ignoreCase = true)
+        HaLocale.isChinese(HaLocale.pick(dashboard.language, Locale.getDefault()))
 
     private fun onButtonClick(btn: TextView, b: HaButton) {
         armAutoClose()
@@ -827,9 +1205,9 @@ class HaOverlay(private val activity: Activity) {
         if (HaButtonState.needsConfirm(b)) {
             AlertDialog.Builder(activity)
                 .setTitle(b.label)
-                .setMessage(activity.getString(R.string.ha_confirm_run, b.label))
-                .setPositiveButton(R.string.ha_confirm_ok) { _, _ -> runButton(btn, b) }
-                .setNegativeButton(R.string.ha_cancel, null)
+                .setMessage(str(R.string.ha_confirm_run, b.label))
+                .setPositiveButton(str(R.string.ha_confirm_ok)) { _, _ -> runButton(btn, b) }
+                .setNegativeButton(str(R.string.ha_cancel), null)
                 .show()
         } else {
             runButton(btn, b)
@@ -840,12 +1218,129 @@ class HaOverlay(private val activity: Activity) {
         if (activity.isFinishing || activity.isDestroyed) return
         armAutoClose()
         val details = HaButtonDetails.format(b, lastStates, System.currentTimeMillis(), isZhLocale())
+        if (!b.domain.equals("climate", ignoreCase = true)) {
+            AlertDialog.Builder(activity)
+                .setTitle(b.label)
+                .setMessage(details)
+                .setPositiveButton(android.R.string.ok, null)
+                .setNeutralButton(str(R.string.ha_details_refresh)) { _, _ -> refreshButtonDetails(b) }
+                .setNegativeButton(str(R.string.ha_details_copy_id)) { _, _ -> copyButtonEntityIds(b) }
+                .show()
+            return
+        }
+
+        val box = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+        }
+        val detailsView = TextView(activity).apply {
+            text = details
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        }
+        box.addView(detailsView)
+
+        val tempRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val btnText = HaTheme.textOn(palette.idle, palette)
+        val btnStroke = HaTheme.withAlpha(palette.text, 0x33)
+        val minusBtn = TextView(activity).apply {
+            text = "－"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(btnText)
+            background = rounded(palette.idle, 8f, btnStroke)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val targetView = TextView(activity).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+        }
+        val plusBtn = TextView(activity).apply {
+            text = "＋"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(btnText)
+            background = rounded(palette.idle, 8f, btnStroke)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        tempRow.addView(minusBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        tempRow.addView(targetView, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        tempRow.addView(plusBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        box.addView(tempRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+
+        var adjusting = false
+        fun updateClimateControls() {
+            val entity = lastStates[b.entityId]
+            val target = entity?.targetTemp
+            val unit = entity?.unit?.ifBlank { "°C" } ?: "°C"
+            val formatted = if (target != null) {
+                HaButtonDetails.formatTargetTemp(target, unit)
+            } else {
+                str(R.string.ha_climate_target_unknown)
+            }
+            targetView.text = str(R.string.ha_climate_target_label, formatted)
+            detailsView.text = HaButtonDetails.format(b, lastStates, System.currentTimeMillis(), isZhLocale())
+            val enabled = target != null && config.hasToken && !adjusting
+            minusBtn.isEnabled = enabled
+            plusBtn.isEnabled = enabled
+            minusBtn.alpha = if (enabled) 1f else 0.4f
+            plusBtn.alpha = if (enabled) 1f else 0.4f
+        }
+
+        fun adjust(delta: Int) {
+            armAutoClose()
+            if (adjusting || !config.hasToken || io.isShutdown) return
+            val entity = lastStates[b.entityId] ?: return
+            val step = entity.targetStep ?: 1.0
+            val next = HaApi.adjustTarget(entity.targetTemp, step, delta) ?: return
+            adjusting = true
+            updateClimateControls()
+            val base = config.url
+            val token = config.token
+            io.execute {
+                val res = HaApi.setTemperature(base, token, b.entityId, next)
+                val refreshed = if (res.ok) {
+                    val st = HaApi.getEntityState(base, token, b.entityId)
+                    if (st.ok) HaApi.parseEntity(st.body) else null
+                } else {
+                    null
+                }
+                main.post {
+                    adjusting = false
+                    if (activity.isFinishing || activity.isDestroyed) return@post
+                    if (res.ok) {
+                        val updatedEntity = refreshed ?: entity.copy(targetTemp = next)
+                        lastStates = lastStates + (updatedEntity.entityId to updatedEntity)
+                        applyButtonStates()
+                        updateClimateControls()
+                        refreshStatus()
+                    } else {
+                        updateClimateControls()
+                        Toast.makeText(
+                            activity,
+                            str(R.string.ha_climate_target_set_failed, HaTexts.message(uiContext, res)),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+        }
+
+        minusBtn.setOnClickListener { adjust(-1) }
+        plusBtn.setOnClickListener { adjust(1) }
+        updateClimateControls()
+
         AlertDialog.Builder(activity)
             .setTitle(b.label)
-            .setMessage(details)
+            .setView(box)
             .setPositiveButton(android.R.string.ok, null)
-            .setNeutralButton(R.string.ha_details_refresh) { _, _ -> refreshButtonDetails(b) }
-            .setNegativeButton(R.string.ha_details_copy_id) { _, _ -> copyButtonEntityIds(b) }
+            .setNeutralButton(str(R.string.ha_details_refresh)) { _, _ -> refreshButtonDetails(b) }
+            .setNegativeButton(str(R.string.ha_details_copy_id)) { _, _ -> copyButtonEntityIds(b) }
             .show()
     }
 
@@ -855,14 +1350,14 @@ class HaOverlay(private val activity: Activity) {
         val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText("entity_id", text))
-            Toast.makeText(activity, R.string.ha_details_copied, Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, str(R.string.ha_details_copied), Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun refreshButtonDetails(b: HaButton) {
         armAutoClose()
         if (!config.hasToken) {
-            Toast.makeText(activity, R.string.ha_test_no_token, Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, str(R.string.ha_test_no_token), Toast.LENGTH_SHORT).show()
             return
         }
         val ids = HaButtonDetails.entityIdsFor(b)
@@ -887,7 +1382,7 @@ class HaOverlay(private val activity: Activity) {
                     applyButtonStates()
                 }
                 if (firstError != null) {
-                    Toast.makeText(activity, HaTexts.message(activity, firstError), Toast.LENGTH_LONG).show()
+                    Toast.makeText(activity, HaTexts.message(uiContext, firstError), Toast.LENGTH_LONG).show()
                 }
                 if (firstError == null || updated.isNotEmpty()) {
                     showButtonDetails(b)
@@ -901,6 +1396,16 @@ class HaOverlay(private val activity: Activity) {
         val now = java.time.LocalTime.now()
         val said = alerts.onPoll(states, cfg, config.ttsEnabled, now.hour * 60 + now.minute)
         if (said.isEmpty()) return
+        val nowMs = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        for (phrase in said) {
+            val label = cfg.appliances.firstOrNull {
+                val l = it.label.trim()
+                l.isNotEmpty() && phrase.startsWith(l)
+            }?.label?.trim() ?: phrase
+            applianceLog.record(label, nowMs, zone)
+        }
+        saveApplianceLogAsync()
         val v = voice ?: HaVoice(activity).also { voice = it }
         said.forEachIndexed { i, text ->
             if (i == 0) v.speak(text) else main.postDelayed({ voice?.speak(text) }, 2500L * i)
@@ -931,8 +1436,8 @@ class HaOverlay(private val activity: Activity) {
         armAutoClose()
         if (!btn.isEnabled) return
         if (!config.hasToken) {
-            flash(btn, b, "✕ " + activity.getString(R.string.ha_no_token_short), 0xFF5A2330.toInt())
-            statusBar.text = activity.getString(R.string.ha_no_token_hint)
+            flash(btn, b, "✕ " + str(R.string.ha_no_token_short), palette.error)
+            statusBar.text = str(R.string.ha_no_token_hint)
             return
         }
         btn.isEnabled = false
@@ -945,7 +1450,7 @@ class HaOverlay(private val activity: Activity) {
             main.post {
                 btn.isEnabled = true
                 if (res.ok) {
-                    flash(btn, b, "✓ " + b.label, 0xFF1F5A3A.toInt())
+                    flash(btn, b, "✓ " + b.label, palette.ok)
                     if (config.ttsEnabled) speakResult(b, before)
                     if (HaApi.isToggleable(b.entityId)) {
                         main.postDelayed({ if (panelOpen) refreshStatus() }, 700)
@@ -953,7 +1458,7 @@ class HaOverlay(private val activity: Activity) {
                         main.postDelayed({ if (panelOpen) refreshStatus() }, 1500)
                     }
                 } else {
-                    flash(btn, b, "✕ " + HaTexts.message(activity, res), 0xFF5A2330.toInt())
+                    flash(btn, b, "✕ " + HaTexts.message(uiContext, res), palette.error)
                 }
             }
         }
@@ -975,7 +1480,8 @@ class HaOverlay(private val activity: Activity) {
     private fun flash(btn: TextView, b: HaButton, label: String, color: Int) {
         flashing += btn
         btn.text = label
-        btn.background = rounded(color, 14f, 0x33FFFFFF)
+        btn.setTextColor(HaTheme.textOn(color, palette))
+        btn.background = rounded(color, 14f, HaTheme.withAlpha(palette.text, 0x33))
         main.postDelayed({
             flashing -= btn
             btn.text = b.label
@@ -987,8 +1493,7 @@ class HaOverlay(private val activity: Activity) {
         private const val TAG = "HaOverlay"
         const val IDLE_CLOSE_MS = 60_000L
         const val POLL_MS = 60_000L
-        private const val COLOR_IDLE = 0xFF1E2A4A.toInt()
-        private const val COLOR_ACTIVE = 0xFF2F6DB5.toInt()
-        private const val COLOR_ACTIVE_STROKE = 0xFF9CC7FF.toInt()
+        private const val HISTORY_SAVE_INTERVAL_MS = 10L * 60L * 1000L
+        private const val BACKFILL_COOLDOWN_MS = 60L * 60L * 1000L
     }
 }

@@ -176,6 +176,44 @@ uploaded. On startup or while Home Assistant is restarting, the standby chip and
 cached states with a `Cached · <age>` prefix until HA reconnects. Setting `"offline_cache": false`
 disables caching and deletes any existing cache file.
 
+### Themes & languages
+
+The HA panel supports four visual themes (`theme` in `dashboard.json`): `"auto"` (default, follows
+Android dark mode), `"dark"`, `"light"`, and `"high_contrast"` (pure black background, white text
+with ≥ 7:1 contrast, and vivid yellow active state). You can switch and preview all four themes live
+at the top of the **Dashboard editor**; changing the theme rebuilds the panel on reload.
+
+The HA panel language can be overridden independently of the rest of the app via `language`:
+`"auto"` (default, maps `zh-TW`/`zh-Hant`/`zh-HK` → `zh-TW`, `ja` → `ja`, others → `en`), `"en"`,
+`"zh-TW"`, or `"ja"`. All HA panel strings are translated across English, Traditional Chinese, and
+Japanese.
+
+### Climate target temperature
+
+Long-pressing any `climate.*` button opens its details dialog with the current target temperature
+(read from `attributes.temperature` and `attributes.target_temp_step`) plus **－** and **＋**
+buttons. Tapping them calls `climate.set_temperature` rounded to the entity's step (clamped to
+7–35°C) and refreshes the entity state immediately.
+
+### Trends & daily summary
+
+With `"trends": true` (default), the app keeps a 24-hour rolling history (5-minute buckets) of
+temperature and humidity sensors locally in app-private storage (`files/ha/climate-history.json`,
+saved at most once every 10 minutes and never uploaded). After connecting to Home Assistant, if any
+displayed climate sensor has a gap of 30 minutes or more in its local history, the app calls Home
+Assistant's `/api/history/period/...` API (at most once per hour per entity) only to backfill the
+missing gap. The panel shows each room's current reading, trend arrow (`↑`/`→`/`↓`), Unicode
+sparkline, and a mini line chart (temperature + optional humidity); the standby corner chip adds
+only the trend arrow to stay compact. Setting `"trends": false` hides the trend rows and disables
+history API calls.
+
+With `daily_summary` enabled (`{ "enabled": true, "time": "21:30", "speak": false }`), the panel
+shows a dismissible **Today's summary** card once the configured time is reached, listing each
+room's daily temperature/humidity range and today's completed appliances (stored locally for the
+current day in `files/ha/appliance-log.json`). When `speak: true` and outside `quiet_hours`, the
+first three lines are spoken via TTS. You can also tap the **Summary** button in the panel top bar
+at any time, and configure both trends and daily summary in the Dashboard editor's **Rooms** tab.
+
 ### Optional charging protection (battery guard)
 
 dashboard.json may contain a battery_guard object: enabled (default false), battery_entity (a
@@ -224,6 +262,10 @@ upstream APK that would replace it. Install new versions of this edition from it
 | `night_mode` | Optional standby dimming during `quiet_hours`: `{ enabled, dim_alpha?, hide_ha_strip?, brightness? }`. Default disabled (`dim_alpha` 0.35, `hide_ha_strip` `false`, `brightness` omitted = system default). |
 | `realtime` | Realtime WebSocket mode: `"auto"` (default) connects to `/api/websocket` and reduces REST polling to a 5-minute fallback; `"off"` uses REST polling only (useful when a reverse proxy does not support WebSockets). |
 | `offline_cache` | Persist the last known entity states in app-private storage (`files/ha/state-cache.json`) for instant startup and HA restarts. Never uploaded. Default `true`; setting `false` removes the cache file. |
+| `trends` | Show room climate trend arrows (`↑`/`→`/`↓`), sparklines, and mini line charts backed by local 24h history (`files/ha/climate-history.json`) with gap-only `/api/history/period` backfill. Default `true`. |
+| `daily_summary` | Optional daily summary card: `{ enabled, time?, speak? }` (default `{ enabled: false, time: "21:30", speak: false }`). Shows daily climate ranges and today's completed appliances; `speak: true` reads the first 3 lines outside `quiet_hours`. |
+| `theme` | Panel color theme: `"auto"` (default, follows system dark mode), `"dark"`, `"light"`, or `"high_contrast"` (black background, white text ≥ 7:1 contrast, yellow active). |
+| `language` | HA panel language override (affects only the HA panel): `"auto"` (default), `"en"`, `"zh-TW"`, or `"ja"`. |
 
 The HA token is stored only in the app's private preferences and is never written to the dashboard
 file or logs.
@@ -369,6 +411,35 @@ REST 輪詢會自動降為每 5 分鐘一次作為備援快照。若反向代理
 （`files/ha/state-cache.json`），絕不上傳。App 啟動或 HA 重啟斷線期間，按鈕與狀態列會保留最後狀態並加上
 「`離線快取 · <時間>`」前綴，待連線恢復後自動切回即時顯示。將 `"offline_cache"` 設為 `false` 可關閉並刪除既有快取檔。
 
+### 主題與語言
+
+HA 面板支援四種視覺主題（`dashboard.json` 的 `theme` 欄位）：`"auto"`（預設，依系統深色模式切換）、
+`"dark"`、`"light"` 與 `"high_contrast"`（黑底、純白字對比 ≥ 7:1、黃色作用中）。在**看板編輯器**
+頂端預覽區可直接切換並即時預覽四種主題；設定變更重載後面板會即時重建套用。
+
+HA 面板語系可透過 `language` 欄位獨立於主程式切換（僅影響 HA 面板）：`"auto"`（預設，依系統語系對應
+`zh-TW`/`zh-Hant`/`zh-HK` → `zh-TW`、`ja` → `ja`、其餘 → `en`）、`"en"`、`"zh-TW"` 或 `"ja"`。
+所有 `ha_` 面板字串均完整提供英、繁中、日三語系。
+
+### 空調目標溫度
+
+長按任一 `climate.*` 按鈕開啟詳細資訊對話框時，會顯示目前的目標溫度（讀取自 `attributes.temperature`
+與 `attributes.target_temp_step`）以及「**－**」「**＋**」調整按鈕；點擊後會依步進四捨五入並限制在
+7–35°C 範圍內，呼叫 `climate.set_temperature` 後立即重新整理狀態。
+
+### 趨勢與每日摘要
+
+預設啟用溫濕度趨勢（`"trends": true`），App 會將各房間溫濕度感測器以 5 分鐘為一格累積最近 24 小時紀錄，
+僅保存在 App 私有目錄（`files/ha/climate-history.json`，每 10 分鐘最多寫入一次，絕不上傳）。
+連線成功後，若本機歷史出現 30 分鐘以上的缺口，才會呼叫 Home Assistant 的 `/api/history/period/...` API
+補齊缺口（每實體每小時最多一次）。面板會在狀態列下方為每個房間顯示「房間名、數值、趨勢箭頭、迷你方塊圖與折線迷你圖」；
+待機角落狀態條僅加上趨勢箭頭（`↑`/`→`/`↓`）以維持精簡。將 `"trends"` 設為 `false` 可隱藏趨勢列並停止呼叫 history API。
+
+啟用 `daily_summary`（`{ "enabled": true, "time": "21:30", "speak": false }`）後，每天到點時會在面板頂端顯示可關閉的
+「**今日摘要**」卡片，彙整各房間今日溫濕度範圍與今日完成的家電清單（當日完成紀錄僅存於 App 私有目錄
+`files/ha/appliance-log.json`，跨日自動清空）。若 `speak` 為 `true` 且不在 `quiet_hours` 內，會用語音播報前 3 行。
+面板上方亦提供「**今日摘要**」按鈕可隨時查看，並可在看板編輯器的「房間」分頁直接設定。
+
 ### 可選的充電保護（電池保護）
 
 dashboard.json 可加入 battery_guard 物件：enabled（預設 false）、battery_entity（顯示本畫面裝置的電池百分比感測器）、
@@ -411,6 +482,10 @@ plug_entity（供電給充電器的 switch.* 智慧插座）、low（預設 35�
 | `night_mode` | 選填的晚安模式（於 `quiet_hours` 期間生效）：`{ enabled, dim_alpha?, hide_ha_strip?, brightness? }`。預設停用（`dim_alpha` 0.35、`hide_ha_strip` `false`、`brightness` 省略為系統預設）。 |
 | `realtime` | 即時 WebSocket 模式：`"auto"`（預設）會連線 `/api/websocket` 並將 REST 輪詢降為每 5 分鐘備援；反向代理不支援 WebSocket 時可設為 `"off"` 僅用輪詢。 |
 | `offline_cache` | 是否將最後實體狀態快取於 App 私有目錄（`files/ha/state-cache.json`），絕不上傳，供啟動與斷線期間顯示。預設 `true`；設為 `false` 時會刪除既有快取檔。 |
+| `trends` | 是否顯示溫濕度趨勢箭頭、迷你圖並以本機 24 小時紀錄（`files/ha/climate-history.json`）搭配缺口補洞（`/api/history/period`）。預設 `true`。 |
+| `daily_summary` | 選填的每日摘要卡設定：`{ enabled, time?, speak? }`（預設 `{ enabled: false, time: "21:30", speak: false }`）。顯示今日溫濕度範圍與完成家電清單；`speak: true` 於非安靜時段語音播報前 3 行。 |
+| `theme` | 面板主題：`"auto"`（預設，跟隨系統深色模式）、`"dark"`、`"light"` 或 `"high_contrast"`（黑底、純白字對比 ≥ 7:1、黃色作用中）。 |
+| `language` | HA 面板語系覆寫（僅影響 HA 面板）：`"auto"`（預設）、`"en"`、`"zh-TW"` 或 `"ja"`。 |
 
 HA 權杖只存在 App 私有偏好設定中，不會寫入面板設定檔或記錄檔。
 

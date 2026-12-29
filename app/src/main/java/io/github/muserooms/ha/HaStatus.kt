@@ -117,18 +117,104 @@ object HaStatus {
             .map { (a, e, _) -> (a.label + " " + stateLabel(e.state, config)).trim() }
     }
 
+    /** Grouped climate room entry used by trend rows, sparklines, and daily summary. */
+    data class ClimateRoom(
+        val name: String,
+        val tempEntity: HaEntity? = null,
+        val humidityEntity: HaEntity? = null,
+        val tempText: String? = null,
+        val humidityText: String? = null,
+        val offline: Boolean = false,
+    ) {
+        val entityIds: List<String>
+            get() = listOfNotNull(tempEntity?.entityId, humidityEntity?.entityId)
+    }
+
     private data class Room(
         val name: String,
         val rawNames: LinkedHashSet<String> = linkedSetOf(),
+        var tempEntity: HaEntity? = null,
+        var humidityEntity: HaEntity? = null,
         var temp: String? = null,
         var humidity: String? = null,
         var offline: Boolean = false,
     )
 
+    /** Resolves up to [HaDashboardConfig.maxClimateRooms] climate rooms using [HaStatus]'s room grouping and ordering rules. */
+    fun climateRooms(
+        states: List<HaEntity>,
+        config: HaDashboardConfig = HaDashboardConfig.EMPTY,
+    ): List<ClimateRoom> {
+        val aliases = normalizeAliases(config.roomAliases)
+        val orderIndex = buildOrderIndex(config.roomOrder)
+        val whitelist = config.climateSensors.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val whitelistMode = whitelist.isNotEmpty()
+
+        val climate = if (whitelistMode) {
+            states.filter { e ->
+                e.entityId.trim().lowercase() in whitelist && (usable(e) || isOfflineState(e.state))
+            }
+        } else {
+            val applianceIds = config.appliances.map { it.entityId }.toSet()
+            states.filter {
+                it.entityId !in applianceIds && !isExcluded(it, config.excludeSensors) && (isTemperature(it) || isHumidity(it))
+            }
+        }.sortedWith(
+            compareBy(
+                { roomName(it, aliases).lowercase() },
+                { if (isTemperatureSensor(it)) 0 else if (isHumiditySensor(it)) 1 else 2 },
+                { it.entityId },
+            ),
+        )
+
+        val rooms = LinkedHashMap<String, Room>()
+        for (e in climate) {
+            val raw = shortName(e)
+            val name = roomName(e, aliases)
+            val room = rooms.getOrPut(name.lowercase()) { Room(name) }
+            room.rawNames += raw
+            if (whitelistMode && isOfflineState(e.state)) {
+                room.offline = true
+            } else if (isTemperatureSensor(e)) {
+                if (room.temp == null) {
+                    room.tempEntity = e
+                    room.temp = value(e)
+                }
+            } else if (isHumiditySensor(e)) {
+                if (room.humidity == null) {
+                    room.humidityEntity = e
+                    room.humidity = value(e)
+                }
+            } else {
+                if (room.temp == null) {
+                    room.tempEntity = e
+                    room.temp = value(e)
+                }
+            }
+        }
+        val orderedRooms = if (orderIndex.isEmpty()) {
+            rooms.values.toList()
+        } else {
+            rooms.values.sortedBy { r -> roomRank(r.name, r.rawNames, orderIndex) }
+        }
+        return orderedRooms.take(config.maxClimateRooms).map { r ->
+            ClimateRoom(
+                name = r.name,
+                tempEntity = r.tempEntity,
+                humidityEntity = r.humidityEntity,
+                tempText = r.temp,
+                humidityText = r.humidity,
+                offline = r.offline,
+            )
+        }
+    }
+
     private fun climateParts(
         states: List<HaEntity>,
         config: HaDashboardConfig,
         offlineLabel: String = DEFAULT_OFFLINE_LABEL,
+        history: HaClimateHistory? = null,
+        nowMs: Long = 0L,
     ): List<String> {
         val aliases = normalizeAliases(config.roomAliases)
         val orderIndex = buildOrderIndex(config.roomOrder)
@@ -152,6 +238,14 @@ object HaStatus {
             ),
         )
 
+        fun trendToken(entity: HaEntity?): String? {
+            if (history == null || entity == null || !config.trends) return null
+            val vals = history.series(entity.entityId, nowMs).map { it.value }
+            if (vals.size < 2) return null
+            val threshold = if (isHumiditySensor(entity)) 1.0 else 0.3
+            return HaSparkline.arrow(HaSparkline.trend(vals, threshold))
+        }
+
         if (!config.groupClimateByRoom) {
             val ordered = if (orderIndex.isEmpty()) climate else {
                 climate.sortedBy { e -> roomRank(roomName(e, aliases), listOf(shortName(e)), orderIndex) }
@@ -159,7 +253,8 @@ object HaStatus {
             return ordered.take(config.maxClimateRooms).map { e ->
                 val label = roomName(e, aliases)
                 val shown = if (whitelistMode && isOfflineState(e.state)) offlineLabel else value(e)
-                (label + " " + shown).trim()
+                val arrow = if (whitelistMode && isOfflineState(e.state)) null else trendToken(e)
+                listOfNotNull(label, shown, arrow).joinToString(" ").trim()
             }
         }
 
@@ -172,11 +267,20 @@ object HaStatus {
             if (whitelistMode && isOfflineState(e.state)) {
                 room.offline = true
             } else if (isTemperatureSensor(e)) {
-                if (room.temp == null) room.temp = value(e)
+                if (room.temp == null) {
+                    room.tempEntity = e
+                    room.temp = value(e)
+                }
             } else if (isHumiditySensor(e)) {
-                if (room.humidity == null) room.humidity = value(e)
+                if (room.humidity == null) {
+                    room.humidityEntity = e
+                    room.humidity = value(e)
+                }
             } else {
-                if (room.temp == null) room.temp = value(e)
+                if (room.temp == null) {
+                    room.tempEntity = e
+                    room.temp = value(e)
+                }
             }
         }
         val orderedRooms = if (orderIndex.isEmpty()) {
@@ -186,7 +290,18 @@ object HaStatus {
         }
         return orderedRooms.take(config.maxClimateRooms).map { r ->
             val offlineToken = if (r.offline) offlineLabel else null
-            listOfNotNull(r.name, r.temp, r.humidity, offlineToken).joinToString(" ").trim()
+            val arrow = trendToken(r.tempEntity ?: r.humidityEntity)
+            val tempWithArrow = if (r.temp != null && arrow != null && r.tempEntity != null) {
+                "${r.temp} $arrow"
+            } else {
+                r.temp
+            }
+            val humWithArrow = if (r.humidity != null && arrow != null && r.tempEntity == null) {
+                "${r.humidity} $arrow"
+            } else {
+                r.humidity
+            }
+            listOfNotNull(r.name, tempWithArrow, humWithArrow, offlineToken).joinToString(" ").trim()
         }
     }
 
@@ -202,4 +317,14 @@ object HaStatus {
         config: HaDashboardConfig = HaDashboardConfig.EMPTY,
         offlineLabel: String = DEFAULT_OFFLINE_LABEL,
     ): String = parts(states, config, offlineLabel).joinToString(" ｜ ")
+
+    /** Same as [line], appending trend arrows (`↑`/`→`/`↓`) to climate chips when [config.trends] is enabled. */
+    fun lineWithTrends(
+        states: List<HaEntity>,
+        config: HaDashboardConfig = HaDashboardConfig.EMPTY,
+        offlineLabel: String = DEFAULT_OFFLINE_LABEL,
+        history: HaClimateHistory? = null,
+        nowMs: Long = 0L,
+    ): String = (applianceParts(states, config) + climateParts(states, config, offlineLabel, history, nowMs))
+        .joinToString(" ｜ ")
 }
