@@ -111,3 +111,48 @@ object HaGuardThrottle {
         return (nowMs - lastRunAtMs) >= minIntervalMs.coerceAtLeast(0L)
     }
 }
+
+/** Tracks live WebSocket connection status and formats it for setup health checks. */
+object HaRealtimeStatus {
+    @Volatile var connected: Boolean = false
+    @Volatile var lastEventAtMs: Long = 0L
+
+    fun describe(
+        mode: String,
+        connected: Boolean,
+        lastEventAtMs: Long,
+        nowMs: Long,
+        chinese: Boolean,
+    ): String {
+        if (mode.trim().equals("off", ignoreCase = true)) {
+            return if (chinese) "即時推送：已關閉（輪詢）" else "Realtime push: off (polling)"
+        }
+        val hm = formatHm(lastEventAtMs, nowMs)
+        return if (connected) {
+            if (chinese) {
+                if (hm != null) "即時推送：已連線（最近事件 $hm）"
+                else "即時推送：已連線（尚無事件）"
+            } else {
+                if (hm != null) "Realtime push: connected (last event $hm)"
+                else "Realtime push: connected (no events yet)"
+            }
+        } else {
+            if (chinese) {
+                if (hm != null) "即時推送：未連線（最近事件 $hm）"
+                else "即時推送：未連線"
+            } else {
+                if (hm != null) "Realtime push: disconnected (last event $hm)"
+                else "Realtime push: disconnected"
+            }
+        }
+    }
+
+    private fun formatHm(eventMs: Long, nowMs: Long): String? {
+        if (eventMs <= 0L) return null
+        val effective = if (nowMs > 0L && eventMs > nowMs) nowMs else eventMs
+        val local = java.time.Instant.ofEpochMilli(effective)
+            .atZone(java.time.ZoneId.systemDefault())
+            .toLocalTime()
+        return String.format(java.util.Locale.US, "%02d:%02d", local.hour, local.minute)
+    }
+}

@@ -532,6 +532,7 @@ class HaOverlay(private val activity: Activity) {
                     main.post {
                         if (activity.isFinishing || activity.isDestroyed || wsClient !== client) return@post
                         realtimeConnected = true
+                        HaRealtimeStatus.connected = true
                         wsBackoff.onSuccess()
                         scheduleNextPoll()
                         refreshStatus()
@@ -541,6 +542,8 @@ class HaOverlay(private val activity: Activity) {
                 override fun onEvent(entity: HaEntity?, entityId: String) {
                     main.post {
                         if (activity.isFinishing || activity.isDestroyed || wsClient !== client) return@post
+                        HaRealtimeStatus.connected = true
+                        HaRealtimeStatus.lastEventAtMs = System.currentTimeMillis()
                         if (!HaStateMerge.isRelevant(entityId, dashboard)) return@post
                         lastStates = HaStateMerge.apply(lastStates, entityId, entity)
                         onStatesUpdated(fromRealtime = true)
@@ -552,6 +555,7 @@ class HaOverlay(private val activity: Activity) {
                         if (activity.isFinishing || activity.isDestroyed || wsClient !== client) return@post
                         wsClient = null
                         realtimeConnected = false
+                        HaRealtimeStatus.connected = false
                         if (lastStates.isNotEmpty() && lastErrorText.isEmpty()) {
                             val line = HaStatus.line(lastStates.values.toList(), dashboard, HaTexts.sensorOffline(activity))
                             renderStatusDisplay(line, dashboard, cachedAge = null)
@@ -578,6 +582,7 @@ class HaOverlay(private val activity: Activity) {
         val client = wsClient
         wsClient = null
         realtimeConnected = false
+        HaRealtimeStatus.connected = false
         client?.stop()
     }
 

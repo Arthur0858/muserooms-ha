@@ -91,6 +91,37 @@ The app ID is `io.github.arthur0858.museroomsha`, so it installs alongside upstr
 5. **Optional day/night room backgrounds**: set a day scene and a night scene with the upstream
    scene feature described in [docs/rooms.md](docs/rooms.md).
 
+### Auto-discover HA (mDNS) & guided setup wizard
+
+In the Setup wizard URL step (and Settings → *Home Assistant* → *HA URL*), tap **Find Home Assistant**
+to scan the local network via mDNS (`_home-assistant._tcp`) and list discovered instances with their
+name, URL, and version. Tap any result to fill the URL. If nothing is found, the dialog suggests
+common fallback addresses (`http://homeassistant.local:8123` and your Wi-Fi gateway on port `8123`)
+and reminds you to check that both devices are on the same Wi-Fi.
+
+During the wizard's connection test step, after REST API verification succeeds, the app also probes
+WebSocket (`/api/websocket`) for up to 5 seconds: if supported, it confirms realtime push is ready;
+if blocked (common with some reverse proxies), it automatically switches `realtime` to `"off"` in
+`dashboard.json` (preserving all other fields) so the panel uses REST polling. The final checklist
+step also includes an **Open dashboard editor** button.
+
+### Dashboard editor
+
+Settings → *Home Assistant* → *Dashboard editor* opens an in-app visual editor for `dashboard.json`,
+so you can manage buttons, appliances, and rooms without editing JSON by hand or using ADB:
+
+- **Buttons**: add from all supported Home Assistant domains (`light`, `switch`, `cover`, `fan`,
+  `climate`, `vacuum`, `input_boolean`, `media_player`, `lock`, `scene`, `script`), reorder with
+  `↑` / `↓`, edit label, spoken feedback (`spoken` / `spoken_off`), action, and `state_entity`, or
+  remove.
+- **Appliances**: add from detected `sensor.*` status entities (or enter manually), reorder, rename,
+  and toggle `hide_when_idle`.
+- **Rooms**: reorder climate rooms (`room_order`) and set or clear display aliases (`room_aliases`).
+- **Live preview & safety**: the top preview updates after every change with each button's current
+  state, supports up to 20 steps of Undo, validates before saving, confirms before discarding
+  unsaved edits, and preserves any unknown custom fields in `dashboard.json`. If HA cannot be
+  reached, the editor still opens in offline editing mode.
+
 ### In-app button picker
 
 Settings → *Home Assistant* → *HA dashboard config* → *Pick from HA* loads the entities from your
@@ -278,6 +309,24 @@ App ID 為 `io.github.arthur0858.museroomsha`，可與上游 `io.github.museroom
    「HA 面板設定檔」→「重新載入」也有同樣效果。（`run-as` 適用於 debug 版。）
 
 5. **日／夜房間背景（選用）**：依 [docs/rooms.md](docs/rooms.md) 的上游場景功能設定白天與夜間場景。
+
+### 自動尋找 HA（mDNS）與設定精靈強化
+
+在設定精靈的網址步驟（以及設定 →「家庭 HA」→「HA 網址」）點選「**自動尋找 Home Assistant**」，App 會透過
+區網 mDNS（`_home-assistant._tcp`）掃描並列出找到的 Home Assistant 實例（名稱、網址與版本），點選即可直接填入網址。
+若找不到實例，會提供常見候選網址（`http://homeassistant.local:8123` 與目前 Wi-Fi 閘道的 `8123` 埠）並提醒確認手機與 HA 在同一個 Wi-Fi。
+
+設定精靈的連線測試通過後，會自動額外測試一次 WebSocket（5 秒逾時）：成功會顯示「即時推送可用」；若失敗（常見於部分反向代理），
+會自動把 `dashboard.json` 的 `realtime` 改為 `"off"`（保留其餘欄位）切換為輪詢模式。精靈最後一步亦提供「開啟看板編輯器」按鈕。
+
+### 看板編輯器
+
+設定 →「家庭 HA」→「看板編輯器」可在 App 內以視覺化方式管理 `dashboard.json`，新增／排序按鈕、修改語音、設定家電與房間順序別名都不必手改 JSON 或使用 ADB：
+
+- **按鈕**：從所有支援的 Home Assistant 網域（`light`、`switch`、`cover`、`fan`、`climate`、`vacuum`、`input_boolean`、`media_player`、`lock`、`scene`、`script`）挑選新增，支援 `↑`／`↓` 排序、編輯標籤／語音回饋（`spoken`／`spoken_off`）／動作／`state_entity` 與刪除。
+- **家電**：自動篩選名稱或實體 ID 含 `status`／`狀態` 的 `sensor.*` 作為候選（亦可手動輸入），支援排序、改名與切換「待機時隱藏」。
+- **房間**：調整溫濕度房間排序（`room_order`）與設定／清除房間顯示別名（`room_aliases`）。
+- **即時預覽與保護**：頂端即時預覽每顆按鈕目前的狀態，支援最多 20 步復原、儲存前驗證（有問題會阻擋並提示）、未儲存關閉確認，且寫入時保留 `dashboard.json` 內既有的未知欄位。無法連上 HA 時仍會進入離線編輯模式。
 
 ### 在 App 內挑選按鈕
 

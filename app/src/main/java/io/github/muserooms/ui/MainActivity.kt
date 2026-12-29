@@ -3897,6 +3897,9 @@ new MutationObserver(sweep).observe(document,{childList:true,subtree:true});
         haDashRow.option(getString(R.string.ha_action_import)) {
             io.github.muserooms.ha.HaSettingsDialogs.startImportDashboard(this@MainActivity)
         }
+        row(getString(R.string.ha_settings_editor)).option(getString(R.string.ha_editor_action)) {
+            io.github.muserooms.ha.HaSettingsDialogs.openEditor(this@MainActivity) { haDashStatus.text = haDashSummary() }
+        }
         val haTtsSwitch = museSwitch(getString(R.string.ha_settings_tts)) { haConfig.ttsEnabled = it }
         row(getString(R.string.ha_settings_tts)).addView(haTtsSwitch, 90, 60)
         haSettingsRefresh = {

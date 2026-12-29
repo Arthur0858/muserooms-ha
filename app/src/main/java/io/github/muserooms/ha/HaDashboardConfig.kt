@@ -73,11 +73,12 @@ data class HaDashboardConfig(
         const val MAX_CLOCK_SCALE = 1.6f
         const val DEFAULT_REALTIME = "auto"
         val DEFAULT_ANNOUNCE_STATES: Set<String> = linkedSetOf("finished", "complete", "done")
-        private val ACTIONS = setOf(
+        val ALLOWED_ACTIONS: Set<String> = linkedSetOf(
             "auto", "turn_on", "turn_off", "toggle",
             "open", "close", "lock", "unlock",
             "start", "return_to_base", "dock", "pause", "stop",
         )
+        private val ACTIONS = ALLOWED_ACTIONS
 
         /** Empty, generic configuration used when the file is missing or unreadable. */
         val EMPTY = HaDashboardConfig()

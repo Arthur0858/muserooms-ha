@@ -8,6 +8,17 @@ All notable changes to this fork are recorded here. The format follows
 
 ## [Unreleased]
 
+- Added Home Assistant LAN mDNS auto-discovery (`HaDiscoveryParser` / `HaNsdDiscovery` for
+  `_home-assistant._tcp`) with a **Find Home Assistant** button in the setup wizard and HA URL
+  dialog (with gateway/mDNS fallback candidates), automatic WebSocket capability probe during the
+  setup wizard connection test (falling back to `realtime: "off"` when blocked by a reverse proxy),
+  and an **Open dashboard editor** button on the final wizard checklist.
+- Added an in-app visual **Dashboard editor** (`HaDashboardEditor` / `HaEditorDialog`) accessible
+  from Settings → Home Assistant to add, edit, reorder, and remove buttons, appliances, and room
+  order/aliases with live preview, 20-step undo, validation, offline editing fallback, and
+  unknown-field-preserving atomic save.
+- Added realtime WebSocket push status (`realtime` item via `HaRealtimeStatus`) to the HA setup
+  wizard health-check checklist.
 - Added realtime Home Assistant WebSocket updates (`realtime: "auto"` / `"off"`) with a `● Live`
   indicator, 5-minute fallback REST polling, and event-driven appliance finish announcements.
 - Added local offline state caching (`offline_cache: true` / `false`) in app-private storage so
