@@ -2,7 +2,7 @@ package io.github.muserooms.ha
 
 /** Pure logic for the in-app "pick buttons from HA" checklist. */
 object HaButtonPicker {
-    val DOMAINS = listOf("light", "switch", "cover", "fan", "input_boolean", "scene", "script")
+    val DOMAINS = listOf("light", "switch", "cover", "fan", "input_boolean", "media_player", "lock", "scene", "script")
 
     data class Choice(val entityId: String, val name: String, val domain: String, val checked: Boolean)
 

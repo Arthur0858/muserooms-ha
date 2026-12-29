@@ -39,7 +39,7 @@ object HaApi {
     const val MSG_PROTOCOL = "protocol"
 
     val TOGGLE_DOMAINS = setOf("switch", "light", "input_boolean", "fan")
-    val SUPPORTED_DOMAINS = TOGGLE_DOMAINS + setOf("script", "scene", "cover")
+    val SUPPORTED_DOMAINS = TOGGLE_DOMAINS + setOf("script", "scene", "cover", "media_player", "lock")
 
     fun scriptTurnOnUrl(base: String) = base.trimEnd('/') + "/api/services/script/turn_on"
     fun statesUrl(base: String) = base.trimEnd('/') + "/api/states"
@@ -52,9 +52,14 @@ object HaApi {
     /**
      * Maps a button's entity domain and configured action to the service to call.
      * script.* / scene.* -> turn_on; switch/light/input_boolean/fan -> toggle (or turn_on / turn_off);
-     * cover.* -> toggle (or open_cover / close_cover). Null for unsupported domains or actions.
+     * cover.* -> toggle (or open_cover / close_cover); media_player.* -> media_play_pause (or turn_on / turn_off);
+     * lock.* -> lock (or unlock when [currentState] is "locked", or explicit lock / unlock).
+     * Null for unsupported domains or actions.
      */
-    fun serviceFor(entityId: String, action: String = "auto"): HaServiceCall? {
+    fun serviceFor(entityId: String, action: String = "auto"): HaServiceCall? =
+        serviceFor(entityId, action, currentState = null)
+
+    fun serviceFor(entityId: String, action: String, currentState: String?): HaServiceCall? {
         val domain = entityId.substringBefore('.', "").lowercase()
         val a = action.trim().lowercase().ifEmpty { "auto" }
         return when (domain) {
@@ -70,6 +75,21 @@ object HaApi {
                 "close", "turn_off" -> HaServiceCall("cover", "close_cover")
                 else -> null
             }
+            "media_player" -> when (a) {
+                "auto", "toggle" -> HaServiceCall("media_player", "media_play_pause")
+                "turn_on", "turn_off" -> HaServiceCall("media_player", a)
+                else -> null
+            }
+            "lock" -> when (a) {
+                "auto", "toggle" -> if (currentState?.trim()?.lowercase() == "locked") {
+                    HaServiceCall("lock", "unlock")
+                } else {
+                    HaServiceCall("lock", "lock")
+                }
+                "lock" -> HaServiceCall("lock", "lock")
+                "unlock" -> HaServiceCall("lock", "unlock")
+                else -> null
+            }
             else -> null
         }
     }
@@ -77,18 +97,29 @@ object HaApi {
     /** True when pressing the button flips a state (so the spoken_off text and highlight apply). */
     fun isToggleable(entityId: String): Boolean {
         val d = entityId.substringBefore('.', "").lowercase()
-        return d in TOGGLE_DOMAINS || d == "cover"
+        return d in TOGGLE_DOMAINS || d == "cover" || d == "media_player" || d == "lock"
     }
 
-    /** Active = on / open / opening (highlighted in the panel). */
-    fun isActiveState(state: String?): Boolean = state?.trim()?.lowercase() in setOf("on", "open", "opening")
+    /** Active = on / open / opening / playing / unlocked (highlighted in the panel). */
+    fun isActiveState(state: String?): Boolean =
+        state?.trim()?.lowercase() in setOf("on", "open", "opening", "playing", "unlocked")
 
     fun turnOnScript(base: String, token: String, entityId: String): HaResult =
         request("POST", scriptTurnOnUrl(base), token, scriptBody(entityId))
 
     /** Calls the service for [entityId] with [action]; unsupported combinations fail without a request. */
-    fun callButton(base: String, token: String, entityId: String, action: String): HaResult {
-        val call = serviceFor(entityId, action) ?: return HaResult(false, 0, "", MSG_UNSUPPORTED)
+    fun callButton(base: String, token: String, entityId: String, action: String): HaResult =
+        callButton(base, token, entityId, action, currentState = null)
+
+    /** Calls the service for [entityId] with [action] and optional [currentState] (used by lock auto/toggle). */
+    fun callButton(
+        base: String,
+        token: String,
+        entityId: String,
+        action: String,
+        currentState: String?,
+    ): HaResult {
+        val call = serviceFor(entityId, action, currentState) ?: return HaResult(false, 0, "", MSG_UNSUPPORTED)
         return request("POST", serviceUrl(base, call), token, entityBody(entityId))
     }
 
@@ -139,6 +170,17 @@ object HaApi {
         else -> MSG_HTTP
     }
 
+    /** Parses an ISO-8601 timestamp (e.g. HA's last_changed) into epoch milliseconds, or null if invalid. */
+    fun parseIsoMillis(s: String?): Long? {
+        val raw = s?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        return try {
+            java.time.OffsetDateTime.parse(raw).toInstant().toEpochMilli()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Parses GET /api/states; returns an empty list when the body is not a JSON array. */
     fun parseStates(body: String): List<HaEntity> = try {
         val arr = JSONArray(body)
@@ -153,6 +195,7 @@ object HaApi {
                 name = a.optString("friendly_name").ifEmpty { id.substringAfter('.') },
                 unit = a.optString("unit_of_measurement"),
                 deviceClass = a.optString("device_class"),
+                lastChangedMillis = parseIsoMillis(o.opt("last_changed") as? String),
             )
         }
     } catch (e: Exception) {
@@ -166,4 +209,5 @@ data class HaEntity(
     val name: String,
     val unit: String,
     val deviceClass: String,
+    val lastChangedMillis: Long? = null,
 )

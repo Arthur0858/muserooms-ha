@@ -1,6 +1,7 @@
 package io.github.muserooms.ha
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.Typeface
@@ -8,6 +9,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -21,7 +23,9 @@ import android.widget.TextView
 import io.github.muserooms.R
 import io.github.muserooms.service.MuseRoomsRuntime
 import io.github.muserooms.service.ScreenStage
+import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 /**
  * Local Home Assistant layer drawn over MuseRooms' own screen:
@@ -296,7 +300,11 @@ class HaOverlay(private val activity: Activity) {
                 val b = list[i]
                 val btn = text(b.label, size, true).apply {
                     background = rounded(COLOR_IDLE, 14f, 0x33FFFFFF)
-                    setOnClickListener { runButton(this, b) }
+                    setOnClickListener { onButtonClick(this, b) }
+                    setOnLongClickListener {
+                        showButtonDetails(b)
+                        true
+                    }
                 }
                 buttons += btn
                 row.addView(btn, lp)
@@ -427,7 +435,7 @@ class HaOverlay(private val activity: Activity) {
                 chip.visibility = if (displayLine.isEmpty()) View.GONE else View.VISIBLE
                 announceFinished(states, cfg)
                 applyBurnInShift()
-                runBatteryGuard(base, token, cfg.batteryGuard, lastStates)
+                runBatteryGuard(base, token, cfg, lastStates)
                 after?.invoke()
             }
         }
@@ -469,14 +477,58 @@ class HaOverlay(private val activity: Activity) {
     }
 
     /** Optional charging protection: switches the configured plug when the battery leaves [low, high]. */
-    private fun runBatteryGuard(base: String, token: String, guard: HaBatteryGuardConfig, states: Map<String, HaEntity>) {
+    private fun runBatteryGuard(base: String, token: String, cfg: HaDashboardConfig, states: Map<String, HaEntity>) {
+        val guard = cfg.batteryGuard
         if (!guard.active || guardInFlight) return
-        val action = HaBatteryGuard.serviceAction(HaBatteryGuard.decide(guard, states)) ?: return
+        val decision = HaBatteryGuard.decide(guard, states)
+        val action = HaBatteryGuard.serviceAction(decision) ?: return
+        val batteryPct = HaBatteryGuard.percent(states[guard.batteryEntity]?.state)?.roundToInt()
         guardInFlight = true
         io.execute {
-            HaApi.callButton(base, token, guard.plugEntity, action)
-            main.post { guardInFlight = false }
+            val res = HaApi.callButton(base, token, guard.plugEntity, action)
+            main.post {
+                guardInFlight = false
+                if (res.ok && guard.announce && config.ttsEnabled) {
+                    val now = java.time.LocalTime.now()
+                    val quiet = HaQuietHours.isQuiet(cfg.quietHours, now.hour * 60 + now.minute)
+                    val text = HaBatteryGuard.announcement(decision, batteryPct, quiet, isZhLocale())
+                    if (!text.isNullOrBlank()) {
+                        val v = voice ?: HaVoice(activity).also { voice = it }
+                        v.speak(text)
+                    }
+                } else if (!res.ok) {
+                    Log.w(TAG, "Battery guard ${guard.plugEntity} $action failed: ${res.message} (${res.code})")
+                }
+            }
         }
+    }
+
+    private fun isZhLocale(): Boolean =
+        Locale.getDefault().language.equals("zh", ignoreCase = true)
+
+    private fun onButtonClick(btn: TextView, b: HaButton) {
+        armAutoClose()
+        if (!btn.isEnabled) return
+        if (HaButtonState.needsConfirm(b)) {
+            AlertDialog.Builder(activity)
+                .setTitle(b.label)
+                .setMessage(activity.getString(R.string.ha_confirm_run, b.label))
+                .setPositiveButton(R.string.ha_confirm_ok) { _, _ -> runButton(btn, b) }
+                .setNegativeButton(R.string.ha_cancel, null)
+                .show()
+        } else {
+            runButton(btn, b)
+        }
+    }
+
+    private fun showButtonDetails(b: HaButton) {
+        armAutoClose()
+        val details = HaButtonDetails.format(b, lastStates, System.currentTimeMillis(), isZhLocale())
+        AlertDialog.Builder(activity)
+            .setTitle(b.label)
+            .setMessage(details)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     /** Speaks "[label][finished]" for appliances that just finished (see [HaApplianceAlertTracker]). */
@@ -524,7 +576,7 @@ class HaOverlay(private val activity: Activity) {
         val token = config.token
         val before = lastStates[b.entityId]?.state
         io.execute {
-            val res = HaApi.callButton(base, token, b.entityId, b.action)
+            val res = HaApi.callButton(base, token, b.entityId, b.action, before)
             main.post {
                 btn.isEnabled = true
                 if (res.ok) {
@@ -545,8 +597,8 @@ class HaOverlay(private val activity: Activity) {
     /** Says [HaButton.spoken], or [HaButton.spokenOff] when a toggle ended up off / closed. */
     private fun speakResult(b: HaButton, before: String?) {
         val turnedOff = when (b.action) {
-            "turn_off", "close" -> true
-            "turn_on", "open" -> false
+            "turn_off", "close", "lock" -> true
+            "turn_on", "open", "unlock" -> false
             else -> HaApi.isToggleable(b.entityId) && HaApi.isActiveState(before)
         }
         val said = if (turnedOff && b.spokenOff.isNotBlank()) b.spokenOff else b.spoken
@@ -567,6 +619,7 @@ class HaOverlay(private val activity: Activity) {
     }
 
     companion object {
+        private const val TAG = "HaOverlay"
         const val IDLE_CLOSE_MS = 60_000L
         const val POLL_MS = 60_000L
         private const val COLOR_IDLE = 0xFF1E2A4A.toInt()

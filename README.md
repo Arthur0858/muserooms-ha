@@ -17,9 +17,12 @@ Licensed under the MIT License (see [LICENSE](LICENSE)); the upstream copyright 
   - `script.*` and `scene.*` → `turn_on`
   - `switch.*`, `light.*`, `input_boolean.*`, `fan.*` → `toggle` by default, or `turn_on` / `turn_off`
   - `cover.*` → `toggle` by default, or `open` / `close`
+  - `media_player.*` → `media_play_pause` by default, or `turn_on` / `turn_off`
+  - `lock.*` → `unlock` when currently `locked`, otherwise `lock` (or explicit `lock` / `unlock`); asks for confirmation by default
 
-  Buttons whose entity is `on`, `open` or `opening` are highlighted, refreshed when the panel opens
-  and after each press.
+  Buttons whose entity is `on`, `open`, `opening`, `playing` or `unlocked` are highlighted, refreshed
+  when the panel opens and after each press. Long-pressing any button shows its details (name, entity
+  ID, current state, `state_entity` if set, and relative last-changed time).
 - **Live status strip**: appliance states and temperature / humidity sensors next to the pill and in
   the panel. Raw states can be renamed (`state_labels`), idle appliances can be hidden, and
   temperature + humidity sensors of the same room are merged into one chip such as
@@ -86,7 +89,7 @@ The app ID is `io.github.arthur0858.museroomsha`, so it installs alongside upstr
 
 Settings → *Home Assistant* → *HA dashboard config* → *Pick from HA* loads the entities from your
 Home Assistant and shows a checklist of controllable ones (light, switch, cover, fan,
-input_boolean, scene, script), sorted by type and name. Buttons already in dashboard.json
+input_boolean, media_player, lock, scene, script), sorted by type and name. Buttons already in dashboard.json
 are pre-checked. On *Save*, unchecked buttons are removed, kept buttons keep their custom label,
 action and spoken texts, and newly checked entities are added with their friendly name. The file is
 written to files/ha/dashboard.json and the screen reloads it at once. No computer or ADB needed.
@@ -120,10 +123,12 @@ interval.
 
 dashboard.json may contain a battery_guard object: enabled (default false), battery_entity (a
 sensor with the battery percentage of the device showing this screen), plug_entity (the switch.*
-smart plug powering its charger), low (default 35) and high (default 80). When enabled, the plug is
-turned on while the battery is below low and turned off while it is above high; between the two
-nothing changes. Missing or unavailable states never switch the plug. When enabled and configured,
-the status strip also shows the live battery percentage and plug state (e.g. `Bat 62% · Plug ON`).
+smart plug powering its charger), low (default 35), high (default 80), and announce (default false).
+When enabled, the plug is turned on while the battery is below low and turned off while it is above
+high; between the two nothing changes. Missing or unavailable states never switch the plug. When
+enabled and configured, the status strip also shows the live battery percentage and plug state (e.g.
+`Bat 62% · Plug ON`). Setting `announce: true` speaks a short notice when the plug switches
+(respecting `quiet_hours`).
 
 ### Import / export dashboard.json (no ADB required)
 
@@ -142,7 +147,7 @@ upstream APK that would replace it. Install new versions of this edition from it
 
 | Field | Meaning |
 | --- | --- |
-| `buttons` | `{ "label", "entity_id", "action"?, "spoken"?, "spoken_off"?, "state_entity"? }`. `action`: `auto` (default), `turn_on`, `turn_off`, `toggle`, `open`, `close`. `spoken_off` is said when a toggle ends up off/closed. `state_entity` is an optional HA entity ID used to highlight the button when active (e.g. a TV or plug for a `script.*`/`scene.*` button). |
+| `buttons` | `{ "label", "entity_id", "action"?, "spoken"?, "spoken_off"?, "state_entity"?, "confirm"? }`. `action`: `auto` (default), `turn_on`, `turn_off`, `toggle`, `open`, `close`, `lock`, `unlock`. `spoken_off` is said when a toggle ends up off/closed/locked. `state_entity` is an optional HA entity ID used to highlight the button when active (e.g. a TV or plug for a `script.*`/`scene.*` button). `confirm` is an optional boolean asking for confirmation before running (defaults to `true` for `lock.*`, `false` for other domains). Long-press any button to inspect its state and last-changed time. |
 | `appliances` | `{ "entity_id", "label", "hide_when_idle"? }` status sensors for the strip. |
 | `state_labels` | Raw state (lowercase) → text shown, e.g. `"running": "Running"`. |
 | `idle_states` | Raw states treated as idle. Default `power_off`, `off`, `idle`, `standby`, `none`. |
@@ -158,7 +163,7 @@ upstream APK that would replace it. Install new versions of this edition from it
 | announce_on_finish | Speak when an appliance finishes. Default true. |
 | announce_states | Raw states counted as finished. Default finished, complete, done. |
 | quiet_hours | "HH:MM-HH:MM" (may cross midnight) with no finish announcements. Optional. |
-| battery_guard | Optional charging protection: { enabled, battery_entity, plug_entity, low, high }. Default disabled. |
+| battery_guard | Optional charging protection: { enabled, battery_entity, plug_entity, low, high, announce? }. Default disabled (`announce` defaults to `false`, respects `quiet_hours`). |
 
 The HA token is stored only in the app's private preferences and is never written to the dashboard
 file or logs.
@@ -187,8 +192,10 @@ MuseRooms HA 是 [muserooms/android](https://github.com/muserooms/android) 的�
   - `script.*`、`scene.*` → `turn_on`
   - `switch.*`、`light.*`、`input_boolean.*`、`fan.*` → 預設 `toggle`，也可指定 `turn_on` / `turn_off`
   - `cover.*` → 預設 `toggle`，也可指定 `open` / `close`
+  - `media_player.*` → 預設 `media_play_pause`，也可指定 `turn_on` / `turn_off`
+  - `lock.*` → 依目前狀態自動切換 `unlock`（已上鎖時）或 `lock`，也可明確指定 `lock` / `unlock`；預設執行前會跳出確認對話框
 
-  實體狀態為 `on`、`open`、`opening` 的按鈕會以亮色標示；開啟面板與每次按下後都會更新。
+  實體狀態為 `on`、`open`、`opening`、`playing`、`unlocked` 的按鈕會以亮色標示；開啟面板與每次按下後都會更新。長按任一按鈕可查看詳細資訊（名稱、實體 ID、目前狀態、若有 `state_entity` 一併顯示，以及最後變更時間）。
 - **即時狀態列**：在按鈕旁與面板上方顯示家電狀態與溫濕度。可用 `state_labels` 把原始狀態換成中文，
   待機中的家電可隱藏，同一房間的溫度與濕度會合併成「客廳 24.5°C 58%」這樣的一格；名稱含
   `battery`、`cpu`、`電池` 等字樣的感測器會略過。
@@ -244,7 +251,7 @@ App ID 為 `io.github.arthur0858.museroomsha`，可與上游 `io.github.museroom
 ### 在 App 內挑選按鈕
 
 設定 →「家庭 HA」→「HA 面板設定檔」→「從 HA 挑選面板按鈕」會讀取 Home Assistant 的實體，列出可控制的項目
-（light、switch、cover、fan、input_boolean、scene、script），依類型與名稱排序，
+（light、switch、cover、fan、input_boolean、media_player、lock、scene、script），依類型與名稱排序，
 dashboard.json 裡已有的按鈕會預先勾選。按「儲存」後，取消勾選的按鈕會移除，保留的按鈕維持原本的標籤、
 動作與語音文字，新勾選的實體則以友善名稱加入。結果寫入 files/ha/dashboard.json，畫面立即重新載入，
 不需要電腦或 ADB。
@@ -270,9 +277,9 @@ TLS/SSL 交握失敗、該位址不允許明文 HTTP，或該位址不是 Home A
 ### 可選的充電保護（電池保護）
 
 dashboard.json 可加入 battery_guard 物件：enabled（預設 false）、battery_entity（顯示本畫面裝置的電池百分比感測器）、
-plug_entity（供電給充電器的 switch.* 智慧插座）、low（預設 35）、high（預設 80）。啟用後，電量低於 low 時開啟插座，
+plug_entity（供電給充電器的 switch.* 智慧插座）、low（預設 35）、high（預設 80）、announce（預設 false）。啟用後，電量低於 low 時開啟插座，
 高於 high 時關閉插座；介於兩者之間不動作。狀態缺少或無法取得時不會切換插座。啟用且設定完整時，
-狀態列會一併顯示目前電量與插座狀態（例如 `電量 62% · 插座開`）。
+狀態列會一併顯示目前電量與插座狀態（例如 `電量 62% · 插座開`）。將 `announce` 設為 `true` 時，成功切換插座會播報語音提示（遵守 `quiet_hours`）。
 
 ### 設定匯入／匯出（免 ADB）
 
@@ -289,7 +296,7 @@ plug_entity（供電給充電器的 switch.* 智慧插座）、low（預設 35�
 
 | 欄位 | 說明 |
 | --- | --- |
-| `buttons` | `{ "label", "entity_id", "action"?, "spoken"?, "spoken_off"?, "state_entity"? }`。`action` 可為 `auto`（預設）、`turn_on`、`turn_off`、`toggle`、`open`、`close`。切換後變成關閉／關上時，若有 `spoken_off` 就改念它。`state_entity` 為選填的 HA 實體 ID，可指定用來判斷按鈕高亮的狀態來源（例如讓 `script.*`／`scene.*` 按鈕反映電視或插座開關狀態）。 |
+| `buttons` | `{ "label", "entity_id", "action"?, "spoken"?, "spoken_off"?, "state_entity"?, "confirm"? }`。`action` 可為 `auto`（預設）、`turn_on`、`turn_off`、`toggle`、`open`、`close`、`lock`、`unlock`。切換後變成關閉／關上／上鎖時，若有 `spoken_off` 就改念它。`state_entity` 為選填的 HA 實體 ID，可指定用來判斷按鈕高亮的狀態來源（例如讓 `script.*`／`scene.*` 按鈕反映電視或插座開關狀態）。`confirm` 為選填布林值，控制按下前是否跳出確認對話框（`lock.*` 預設 `true`，其餘預設 `false`）。長按任一按鈕可查看實體狀態與最後變更時間。 |
 | `appliances` | `{ "entity_id", "label", "hide_when_idle"? }`，狀態列要顯示的家電狀態感測器。 |
 | `state_labels` | 原始狀態（小寫）→ 顯示文字，例如 `"running": "運轉中"`。 |
 | `idle_states` | 視為待機的原始狀態，預設 `power_off`、`off`、`idle`、`standby`、`none`。 |
@@ -305,7 +312,7 @@ plug_entity（供電給充電器的 switch.* 智慧插座）、low（預設 35�
 | announce_on_finish | 家電完成時語音提醒，預設 true。 |
 | announce_states | 視為完成的原始狀態，預設 finished、complete、done。 |
 | quiet_hours | "HH:MM-HH:MM"（可跨午夜），此時段內不播報完成提醒。選填。 |
-| battery_guard | 可選的充電保護：{ enabled, battery_entity, plug_entity, low, high }。預設停用。 |
+| battery_guard | 可選的充電保護：{ enabled, battery_entity, plug_entity, low, high, announce? }。預設停用（`announce` 預設 `false`，遵守 `quiet_hours`）。 |
 
 HA 權杖只存在 App 私有偏好設定中，不會寫入面板設定檔或記錄檔。
 

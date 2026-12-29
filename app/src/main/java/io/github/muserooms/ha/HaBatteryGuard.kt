@@ -22,6 +22,8 @@ data class HaBatteryGuardConfig(
     val low: Int = 35,
     /** Above this percentage the plug is turned off. */
     val high: Int = 80,
+    /** Optional voice announcement when the guard switches the plug (respects quiet_hours). */
+    val announce: Boolean = false,
 ) {
     /** Enabled and fully configured with sane thresholds. */
     val active: Boolean get() = enabled && batteryEntity.contains('.') && plugEntity.startsWith("switch.") &&
@@ -61,6 +63,27 @@ object HaBatteryGuard {
         HaGuardAction.TURN_ON -> "turn_on"
         HaGuardAction.TURN_OFF -> "turn_off"
         HaGuardAction.NONE -> null
+    }
+
+    /**
+     * Optional voice announcement when the guard switches the plug.
+     * Returns null when [action] is NONE or [quiet] is true.
+     */
+    fun announcement(action: HaGuardAction, batteryPercent: Int?, quiet: Boolean, zh: Boolean): String? {
+        if (quiet || action == HaGuardAction.NONE) return null
+        return when (action) {
+            HaGuardAction.TURN_ON -> if (zh) {
+                if (batteryPercent != null) "開始充電，目前電量 ${batteryPercent}%" else "開始充電"
+            } else {
+                if (batteryPercent != null) "Charging started, battery ${batteryPercent}%" else "Charging started"
+            }
+            HaGuardAction.TURN_OFF -> if (zh) {
+                if (batteryPercent != null) "充電已停止，目前電量 ${batteryPercent}%" else "充電已停止"
+            } else {
+                if (batteryPercent != null) "Charging stopped, battery ${batteryPercent}%" else "Charging stopped"
+            }
+            HaGuardAction.NONE -> null
+        }
     }
 
     /**

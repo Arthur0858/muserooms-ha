@@ -29,6 +29,13 @@
       "entity_id": "scene.movie_night",
       "state_entity": "media_player.living_room_tv",
       "spoken": "Movie night"
+    },
+    {
+      "label": "Front door lock",
+      "entity_id": "lock.front_door",
+      "confirm": true,
+      "spoken": "Front door unlocked",
+      "spoken_off": "Front door locked"
     }
   ],
   "appliances": [
@@ -91,6 +98,7 @@
     "battery_entity": "sensor.tablet_battery_level",
     "plug_entity": "switch.charger_plug",
     "low": 35,
-    "high": 80
+    "high": 80,
+    "announce": true
   }
 }

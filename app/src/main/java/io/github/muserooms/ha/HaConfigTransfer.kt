@@ -114,6 +114,7 @@ object HaConfigTransfer {
                 if (b.spoken.isNotEmpty()) put("spoken", b.spoken)
                 if (b.spokenOff.isNotEmpty()) put("spoken_off", b.spokenOff)
                 if (b.stateEntity.isNotEmpty()) put("state_entity", b.stateEntity)
+                if (b.confirm != null) put("confirm", b.confirm)
             })
         })
         root.put("appliances", JSONArray().apply {
@@ -142,13 +143,14 @@ object HaConfigTransfer {
         }
         if (config.climateSensors.isNotEmpty()) root.put("climate_sensors", JSONArray(config.climateSensors)) else root.remove("climate_sensors")
         val bg = config.batteryGuard
-        if (bg.enabled || bg.batteryEntity.isNotEmpty() || bg.plugEntity.isNotEmpty() || root.has("battery_guard")) {
+        if (bg.enabled || bg.batteryEntity.isNotEmpty() || bg.plugEntity.isNotEmpty() || bg.announce || root.has("battery_guard")) {
             val bgObj = root.optJSONObject("battery_guard") ?: JSONObject()
             bgObj.put("enabled", bg.enabled)
             bgObj.put("battery_entity", bg.batteryEntity)
             bgObj.put("plug_entity", bg.plugEntity)
             bgObj.put("low", bg.low)
             bgObj.put("high", bg.high)
+            if (bg.announce) bgObj.put("announce", true) else bgObj.remove("announce")
             root.put("battery_guard", bgObj)
         }
         stripSecrets(root)
@@ -246,6 +248,9 @@ object HaConfigTransfer {
                         return "buttons[$i].state_entity is invalid"
                     }
                 }
+                if (o.has("confirm") && o.opt("confirm") !is Boolean) {
+                    return "buttons[$i].confirm must be a boolean"
+                }
             }
         }
         if (root.has("appliances")) {
@@ -275,6 +280,9 @@ object HaConfigTransfer {
             val highVal = if (bg.has("high")) (bg.opt("high") as? Number)?.toInt() ?: return "battery_guard.high must be a number" else 80
             if (lowVal !in 1..99 || highVal !in 1..100 || lowVal >= highVal) {
                 return "battery_guard requires 1 <= low < high <= 100"
+            }
+            if (bg.has("announce") && bg.opt("announce") !is Boolean) {
+                return "battery_guard.announce must be a boolean"
             }
         }
         if (root.has("room_order")) {

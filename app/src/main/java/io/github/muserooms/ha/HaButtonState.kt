@@ -27,4 +27,11 @@ object HaButtonState {
         }
         return HaApi.isToggleable(button.entityId) && isActiveState(statesById[button.entityId]?.state)
     }
+
+    /**
+     * Whether pressing [button] should ask for confirmation first.
+     * Uses [HaButton.confirm] when explicitly set; otherwise defaults to true for lock.* and false for others.
+     */
+    fun needsConfirm(button: HaButton): Boolean =
+        button.confirm ?: (button.domain.lowercase() == "lock")
 }

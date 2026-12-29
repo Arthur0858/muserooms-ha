@@ -402,4 +402,6 @@
     <string name="ha_guard_plug_off">Plug OFF</string>
     <string name="ha_guard_plug_unknown">Plug --</string>
     <string name="ha_sensor_offline">offline</string>
+    <string name="ha_confirm_run">Run \"%1$s\"?</string>
+    <string name="ha_confirm_ok">Confirm</string>
 </resources>

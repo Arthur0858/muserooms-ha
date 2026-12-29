@@ -9,7 +9,7 @@ import java.io.File
 data class HaButton(
     val label: String,
     val entityId: String,
-    /** auto | turn_on | turn_off | toggle | open | close */
+    /** auto | turn_on | turn_off | toggle | open | close | lock | unlock */
     val action: String = "auto",
     /** Said on success (or when the entity ends up on / open). */
     val spoken: String = "",
@@ -17,6 +17,8 @@ data class HaButton(
     val spokenOff: String = "",
     /** Optional HA entity ID whose state drives button highlight (e.g. for script/scene buttons). */
     val stateEntity: String = "",
+    /** Optional confirmation prompt override before executing; null uses domain default (true for lock). */
+    val confirm: Boolean? = null,
 ) {
     val domain: String get() = entityId.substringBefore('.', "")
 }
@@ -64,7 +66,7 @@ data class HaDashboardConfig(
         const val MIN_CLOCK_SCALE = 0.8f
         const val MAX_CLOCK_SCALE = 1.6f
         val DEFAULT_ANNOUNCE_STATES: Set<String> = linkedSetOf("finished", "complete", "done")
-        private val ACTIONS = setOf("auto", "turn_on", "turn_off", "toggle", "open", "close")
+        private val ACTIONS = setOf("auto", "turn_on", "turn_off", "toggle", "open", "close", "lock", "unlock")
 
         /** Empty, generic configuration used when the file is missing or unreadable. */
         val EMPTY = HaDashboardConfig()
@@ -98,6 +100,7 @@ data class HaDashboardConfig(
                         spoken = o.optString("spoken").trim(),
                         spokenOff = o.optString("spoken_off").trim(),
                         stateEntity = o.optString("state_entity").trim(),
+                        confirm = o.opt("confirm") as? Boolean,
                     )
                 }
             }
@@ -166,6 +169,7 @@ data class HaDashboardConfig(
                 plugEntity = o.optString("plug_entity").trim(),
                 low = if (sane) low else 35,
                 high = if (sane) high else 80,
+                announce = o.optBoolean("announce", false),
             )
         }
 
@@ -194,6 +198,7 @@ data class HaDashboardConfig(
                     if (b.spoken.isNotEmpty()) put("spoken", b.spoken)
                     if (b.spokenOff.isNotEmpty()) put("spoken_off", b.spokenOff)
                     if (b.stateEntity.isNotEmpty()) put("state_entity", b.stateEntity)
+                    if (b.confirm != null) put("confirm", b.confirm)
                 })
             })
             root.put("appliances", JSONArray().apply {
@@ -221,6 +226,17 @@ data class HaDashboardConfig(
                 root.remove("room_aliases")
             }
             if (config.climateSensors.isNotEmpty()) root.put("climate_sensors", JSONArray(config.climateSensors)) else root.remove("climate_sensors")
+            val bg = config.batteryGuard
+            if (bg.enabled || bg.batteryEntity.isNotEmpty() || bg.plugEntity.isNotEmpty() || bg.announce || root.has("battery_guard")) {
+                val bgObj = root.optJSONObject("battery_guard") ?: JSONObject()
+                bgObj.put("enabled", bg.enabled)
+                bgObj.put("battery_entity", bg.batteryEntity)
+                bgObj.put("plug_entity", bg.plugEntity)
+                bgObj.put("low", bg.low)
+                bgObj.put("high", bg.high)
+                if (bg.announce) bgObj.put("announce", true) else bgObj.remove("announce")
+                root.put("battery_guard", bgObj)
+            }
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeText(root.toString(2) + "\n", Charsets.UTF_8)
             if (file.exists() && !file.delete()) return false
