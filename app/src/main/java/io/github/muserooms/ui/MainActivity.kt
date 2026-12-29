@@ -1566,6 +1566,7 @@ new MutationObserver(sweep).observe(document,{childList:true,subtree:true});
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        haOverlay?.onHostTouch(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN && MuseRoomsRuntime.state.value.resting) {
             // A touch while resting only wakes the screen.
             autoDimmed = false

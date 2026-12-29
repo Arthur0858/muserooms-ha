@@ -211,8 +211,11 @@
     <string name="ha_editor_section_widget_shortcuts">桌面小工具與鎖屏快捷</string>
     <string name="ha_editor_widget_enabled">啟用桌面小工具</string>
     <string name="ha_editor_widget_privacy">隱私模式（小工具不顯示家庭狀態）</string>
+    <string name="ha_editor_widget_follow_display">跟隨看板主題與文字大小</string>
     <string name="ha_editor_add_widget">新增桌面小工具</string>
     <string name="ha_editor_lock_screen_shortcuts">顯示常駐靜音快捷通知</string>
     <string name="ha_editor_err_invalid_watchdog">Watchdog 靜默間隔必須在 2 到 240 分鐘之間</string>
     <string name="ha_editor_err_invalid_memory_guard">記憶體保護上限超出有效範圍</string>
+    <string name="ha_about_title">版本與更新內容</string>
+    <string name="ha_upgrade_notice_title">已更新至 %1$s</string>
 </resources>

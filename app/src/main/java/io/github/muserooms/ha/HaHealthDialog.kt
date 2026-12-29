@@ -166,6 +166,9 @@ object HaHealthDialog {
         val builder = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(uiCtx.getString(R.string.ha_health_title))
             .setView(scroll)
+            .setNeutralButton(uiCtx.getString(R.string.ha_about_title)) { _, _ ->
+                HaAbout.show(activity, languageConfig)
+            }
             .setNegativeButton(android.R.string.ok, null)
         if (onReconnectNow != null) {
             builder.setPositiveButton(uiCtx.getString(R.string.ha_health_reconnect_now)) { _, _ ->

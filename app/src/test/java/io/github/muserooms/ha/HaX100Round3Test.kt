@@ -292,8 +292,8 @@ class HaX100Round3Test {
         val day1Later = ZonedDateTime.of(2026, 12, 30, 18, 0, 0, 0, taipei).toInstant().toEpochMilli()
         val day2 = ZonedDateTime.of(2026, 12, 31, 8, 0, 0, 0, taipei).toInstant().toEpochMilli()
 
-        log.record("滾筒", day1, taipei)
-        assertEquals(listOf("滾筒" to day1), log.entries(day1Later, taipei))
+        log.record("洗衣機", day1, taipei)
+        assertEquals(listOf("洗衣機" to day1), log.entries(day1Later, taipei))
         // Next day: entries clears and returns empty
         assertTrue(log.entries(day2, taipei).isEmpty())
     }
@@ -302,16 +302,16 @@ class HaX100Round3Test {
         val log = HaApplianceLog()
         val t1 = ZonedDateTime.of(2026, 12, 30, 14, 5, 0, 0, taipei).toInstant().toEpochMilli()
         val t2 = ZonedDateTime.of(2026, 12, 30, 16, 20, 0, 0, taipei).toInstant().toEpochMilli()
-        log.record("滾筒", t1, taipei)
+        log.record("洗衣機", t1, taipei)
         log.record("烘衣機", t2, taipei)
 
         val restored = HaApplianceLog.fromJson(log.toJson())
-        assertEquals(listOf("滾筒" to t1, "烘衣機" to t2), restored.entries(t2, taipei))
+        assertEquals(listOf("洗衣機" to t1, "烘衣機" to t2), restored.entries(t2, taipei))
 
         val file = File(tempFolder.root, "ha/appliance-log.json")
         assertTrue(HaApplianceLog.save(file, log))
         val loaded = HaApplianceLog.load(file)
-        assertEquals(listOf("滾筒" to t1, "烘衣機" to t2), loaded.entries(t2, taipei))
+        assertEquals(listOf("洗衣機" to t1, "烘衣機" to t2), loaded.entries(t2, taipei))
 
         assertTrue(HaApplianceLog.fromJson("bad json").entries(t2, taipei).isEmpty())
     }
@@ -331,14 +331,14 @@ class HaX100Round3Test {
         val lines = HaDailySummary.build(
             history = h,
             rooms = linkedMapOf("客廳" to listOf("sensor.living_temp", "sensor.living_humidity")),
-            log = listOf("滾筒" to afternoon),
+            log = listOf("洗衣機" to afternoon),
             nowMs = evening,
             zone = taipei,
             chinese = true,
         )
         assertEquals(2, lines.size)
         assertEquals("客廳：溫度 20.5°–25.0°，濕度 52%–64%", lines[0])
-        assertEquals("滾筒 14:05 完成", lines[1])
+        assertEquals("洗衣機 14:05 完成", lines[1])
     }
 
     @Test fun dailySummaryBuildChineseNoAppliances() {

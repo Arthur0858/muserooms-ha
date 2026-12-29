@@ -8,6 +8,10 @@ Home Assistant control panel and a live status strip to the MuseRooms standby sc
 It is an independent project and is not affiliated with or endorsed by the upstream authors.
 Licensed under the MIT License (see [LICENSE](LICENSE)); the upstream copyright notices are kept.
 
+![MuseRooms HA English dark dashboard](docs/images/readme/dashboard-en-dark.png)
+
+*Screenshot automatically generated from synthetic demo data.*
+
 ## What this fork adds
 
 - **Home Assistant control panel**: a "Home control" pill in the lower-right corner of the standby
@@ -142,8 +146,10 @@ midnight) or when voice feedback is off.
 When `appliance_notify` is enabled (default `false` for lock-screen privacy), finishing an appliance
 also posts a local Android notification even when voice feedback is off or during `quiet_hours`
 (quiet hours use the silent `ha_appliance_quiet` channel; normal hours use `ha_appliance`).
-Notifications use `VISIBILITY_PRIVATE` with a detail-free lock-screen summary, and you can grant
-notification permission directly from the Dashboard editor's **Appliances** tab.
+Notifications use `VISIBILITY_PRIVATE` with a detail-free lock-screen summary, and include a
+**"Taken out"** action button (private-only, never shown on the lock screen) that cancels only that
+appliance's current completion cycle reminder and notifications while preserving future cycles. You
+can grant notification permission directly from the Dashboard editor's **Appliances** tab.
 
 Setting `appliance_reminder_minutes` (valid `0`–`240`, default `0` = off) triggers a one-time
 unemptied reminder if an appliance remains in a finished state for that long (resets once it leaves
@@ -166,9 +172,10 @@ temporarily restores normal brightness.
 With `power_save` enabled (`{ "enabled": true, "idle_minutes": 5, "brightness": 0.15 }`,
 `idle_minutes` `1`–`120`, `brightness` `0.02`–`1.0`), the standby screen dims with a dark scrim and
 lowered window brightness after idle timeout (halved to at least 1 minute when unplugged below 40%
-battery) or during `quiet_hours` when uninteracted. The first tap only wakes the screen without
-triggering controls underneath; brightness priority is interaction > power save > night mode > system
-default.
+battery) or during `quiet_hours` when uninteracted. Touches on the underlying standby room screen
+also reset the idle timer (throttling move events without consuming touches). The first tap on the
+power-save scrim only wakes the screen without triggering controls underneath; brightness priority is
+interaction > power save > night mode > system default.
 
 ### Connection errors and automatic reconnect
 
@@ -264,6 +271,14 @@ with clear error messages if something is wrong.
 This edition does not check the upstream muserooms/android releases, so it never offers an
 upstream APK that would replace it. Install new versions of this edition from its own releases.
 
+### About & what's new
+
+Long-press the status bar (or open **Dashboard health** from the Dashboard editor) and tap
+**About & what's new** to view the installed version name, version code, debug-signing notice (when
+built as debug), and localized release highlights (English, Traditional Chinese, Japanese). After
+upgrading to a new version, opening the HA panel shows a one-time summary of what's new; fresh
+installs are not interrupted, and no network requests are made.
+
 ### dashboard.json fields
 
 | Field | Meaning |
@@ -299,7 +314,7 @@ upstream APK that would replace it. Install new versions of this edition from it
 | `power_save` | Optional standby power save: `{ enabled, idle_minutes?, brightness? }` (default `{ enabled: false, idle_minutes: 5, brightness: 0.15 }`, `idle_minutes` `1`–`120`, `brightness` `0.02`–`1.0`). |
 | `watchdog` | Automatic WebSocket and REST refresh recovery watchdog: `{ enabled?, silent_minutes? }` (default `{ enabled: true, silent_minutes: 15 }`, `silent_minutes` `2`–`240`). Doubles silent wait up to 60 min (or `silent_minutes`), respects `auth_invalid` and `realtime: "off"`, and rate-limits rebuilds to 5 per 10 min. Long-press the status bar or open **Dashboard health** in the editor to inspect status and trigger manual reconnect. |
 | `memory_guard` | Bounds retained entities and climate history for older devices: `{ enabled?, max_entities?, max_history_entities? }` (default `{ enabled: true, max_entities: 600, max_history_entities: 64 }`, `max_entities` `100`–`5000`, `max_history_entities` `8`–`512`). Always preserves configured buttons, appliances, `climate_sensors`, and `battery_guard`, responds to Android memory pressure, and coalesces high-frequency UI redraws. |
-| `widget` | Home screen AppWidget settings: `{ enabled?, privacy? }` (default `{ enabled: true, privacy: true }`). When `privacy: true`, the widget only shows a generic title and "Tap to open dashboard" and deletes any detailed snapshot (`files/ha/widget-snapshot.json`). Pin from the panel **Widget** button or Dashboard editor without ADB. |
+| `widget` | Home screen AppWidget settings: `{ enabled?, privacy?, follow_display? }` (default `{ enabled: true, privacy: true, follow_display: true }`). When `follow_display: true`, the widget follows the active dashboard theme (including `night_theme` during `quiet_hours`) and `text_scale` (reducing lines in large text modes while keeping stale indicators). When `privacy: true`, the widget only shows a generic title and "Tap to open dashboard" and deletes any detailed snapshot (`files/ha/widget-snapshot.json`). Pin from the panel **Widget** button or Dashboard editor without ADB. |
 | `lock_screen_shortcuts` | Optional ongoing silent notification (`ha_quick_access`, `IMPORTANCE_LOW`) with quick actions for opening the panel and the first 2 buttons (always asks for confirmation; lock-screen public view hides all button names and home state). Default `false`. Dynamic launcher shortcuts (`ha_*`) are also synced without touching other app shortcuts. |
 
 The HA token is stored only in the app's private preferences and is never written to the dashboard
@@ -313,6 +328,12 @@ file or logs.
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
+To regenerate the README screenshots from synthetic demo data:
+
+```sh
+./scripts/generate-readme-screenshots.sh
+```
+
 ---
 
 # 繁體中文
@@ -321,6 +342,10 @@ MuseRooms HA 是 [muserooms/android](https://github.com/muserooms/android) 的�
 待機畫面加上本機 Home Assistant 控制面板與即時狀態列。
 
 本專案為獨立分支，與上游作者沒有隸屬或背書關係。採用 MIT 授權（見 [LICENSE](LICENSE)），並保留上游的著作權聲明。
+
+![MuseRooms HA 繁體中文高對比大字看板](docs/images/readme/dashboard-zh-high-contrast.png)
+
+*截圖由示範資料自動產生。*
 
 ## 本分支新增功能
 
@@ -421,7 +446,9 @@ dashboard.json 裡已有的按鈕會預先勾選。按「儲存」後，取消�
 
 啟用 `appliance_notify`（公開版注重鎖屏隱私，預設 `false`）後，即使關閉語音或在 `quiet_hours` 期間，
 家電完成仍會送出一次本機 Android 通知（安靜時段走靜音頻道 `ha_appliance_quiet`，一般時段走 `ha_appliance`），
-並使用 `VISIBILITY_PRIVATE` 與不含家電細節的鎖屏公開摘要。在看板編輯器的「家電」分頁即可開啟並點擊「允許通知」申請權限。
+並使用 `VISIBILITY_PRIVATE` 與不含家電細節的鎖屏公開摘要，並在私密通知提供「**已取出**」動作按鈕
+（鎖屏不顯示該動作），點擊後僅取消該家電本次完成週期的未取出提醒與通知，不影響其他家電與下次運轉。
+在看板編輯器的「家電」分頁即可開啟並點擊「允許通知」申請權限。
 
 設定 `appliance_reminder_minutes`（有效 `0`–`240`，預設 `0` 停用）後，若家電持續停留在完成狀態超過指定分鐘，
 會提醒一次並顯示可關閉提示（離開完成狀態自動重置；`quiet_hours` 內不打擾，結束後若仍未取出才提醒）。
@@ -439,8 +466,8 @@ dashboard.json 裡已有的按鈕會預先勾選。按「儲存」後，取消�
 
 啟用 `power_save`（`{ "enabled": true, "idle_minutes": 5, "brightness": 0.15 }`，`idle_minutes` `1`–`120`、
 `brightness` `0.02`–`1.0`）後，閒置超時（未充電且電量低於 40% 時閒置時間減半，至少 1 分鐘）或在 `quiet_hours`
-未互動時會加上深色省電遮罩並降低視窗亮度；第一次觸控只喚醒並消費觸控，不會誤觸家電。亮度優先序為：
-互動 > 省電 > 晚安模式 > 系統預設。
+未互動時會加上深色省電遮罩並降低視窗亮度；操作底層待機房間畫面也會重設閒置時間（滑動節流、不消費觸控）。
+遮罩開啟時的第一次觸控只喚醒並消費觸控，不會誤觸家電。亮度優先序為：互動 > 省電 > 晚安模式 > 系統預設。
 
 ### 連線錯誤與自動重連
 
@@ -512,6 +539,12 @@ plug_entity（供電給充電器的 switch.* 智慧插座）、low（預設 35�
 本版本不會檢查上游 muserooms/android 的發行版，因此不會提示安裝會取代本版本的上游 APK。
 請從本版本自己的發行頁安裝新版。
 
+### 版本與更新內容
+
+長按狀態列（或在看板編輯器開啟「看板健康狀態」）並點選「**版本與更新內容**」，即可檢視目前安裝的
+版本號、versionCode、是否為 debug 簽章的提示，以及英／繁中／日三語更新重點。升級至新版本後第一次開啟
+HA 面板會顯示一次更新提示；全新安裝不會打擾，全程不連網也不自動下載更新。
+
 ### dashboard.json 欄位
 
 | 欄位 | 說明 |
@@ -547,7 +580,7 @@ plug_entity（供電給充電器的 switch.* 智慧插座）、low（預設 35�
 | `power_save` | 選填的待機省電設定：`{ enabled, idle_minutes?, brightness? }`（預設 `{ enabled: false, idle_minutes: 5, brightness: 0.15 }`，`idle_minutes` `1`–`120`、`brightness` `0.02`–`1.0`）。 |
 | `watchdog` | 異常自動恢復 watchdog：`{ enabled?, silent_minutes? }`（預設 `{ enabled: true, silent_minutes: 15 }`，`silent_minutes` `2`–`240`）。連續靜默重建時等待時間逐步加倍（上限 60 分鐘或 `silent_minutes`），收到新事件即重置；`auth_invalid` 或 `realtime: "off"` 不自動重連，每 10 分鐘最多重建 5 次。長按狀態列或在編輯器點「看板健康狀態」可檢視恢復紀錄並手動立即重連。 |
 | `memory_guard` | 舊機省記憶體保護：`{ enabled?, max_entities?, max_history_entities? }`（預設 `{ enabled: true, max_entities: 600, max_history_entities: 64 }`，`max_entities` `100`–`5000`、`max_history_entities` `8`–`512`）。裁剪時永遠保留看板直接使用的實體，優先保留溫濕度感測器，回應系統記憶體壓力並合併高頻即時畫面重繪。 |
-| `widget` | 桌面小工具設定：`{ enabled?, privacy? }`（預設 `{ enabled: true, privacy: true }`）。`privacy: true` 時只顯示一般標題與「點擊開啟看板」，並刪除詳細快照（`files/ha/widget-snapshot.json`）。可由面板「小工具」按鈕或編輯器免 ADB 釘選至桌面。 |
+| `widget` | 桌面小工具設定：`{ enabled?, privacy?, follow_display? }`（預設 `{ enabled: true, privacy: true, follow_display: true }`）。`follow_display: true` 時跟隨看板實際生效主題（含 `quiet_hours` 夜間主題）與 `text_scale` 大字設定（大字自動精簡行數並保留過期提示）；`privacy: true` 時只顯示一般標題與「點擊開啟看板」，並刪除詳細快照（`files/ha/widget-snapshot.json`）。可由面板「小工具」按鈕或編輯器免 ADB 釘選至桌面。 |
 | `lock_screen_shortcuts` | 選填的常駐靜音快捷通知（`ha_quick_access`、`IMPORTANCE_LOW`），提供「開啟看板」與前 2 顆按鈕快捷（點擊一律開啟面板並再次確認後才執行；鎖屏公開版本不顯示按鈕名稱或家庭狀態）。預設 `false`。同時管理 `ha_` 前綴動態啟動器快捷，保留其他既有快捷。 |
 
 HA 權杖只存在 App 私有偏好設定中，不會寫入面板設定檔或記錄檔。
@@ -559,6 +592,12 @@ HA 權杖只存在 App 私有偏好設定中，不會寫入面板設定檔或記
 ```
 
 Debug APK 會產生在 `app/build/outputs/apk/debug/app-debug.apk`。
+
+若要以示範資料重新產生 README 截圖：
+
+```sh
+./scripts/generate-readme-screenshots.sh
+```
 
 ## Upstream documentation / 上游文件
 

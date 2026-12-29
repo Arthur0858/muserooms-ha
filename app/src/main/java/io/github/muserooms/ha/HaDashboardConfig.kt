@@ -272,7 +272,8 @@ data class HaDashboardConfig(
             if (o == null) return HaWidgetConfig()
             val enabled = (o.opt("enabled") as? Boolean) ?: true
             val privacy = (o.opt("privacy") as? Boolean) ?: true
-            return HaWidgetConfig(enabled = enabled, privacy = privacy)
+            val followDisplay = (o.opt("follow_display") as? Boolean) ?: true
+            return HaWidgetConfig(enabled = enabled, privacy = privacy, followDisplay = followDisplay)
         }
 
         /** Parses the optional "power_save" object; missing or invalid values fall back to defaults. */
@@ -490,7 +491,8 @@ data class HaDashboardConfig(
                     "widget",
                     JSONObject()
                         .put("enabled", wg.enabled)
-                        .put("privacy", wg.privacy),
+                        .put("privacy", wg.privacy)
+                        .put("follow_display", wg.followDisplay),
                 )
             } else {
                 root.remove("widget")

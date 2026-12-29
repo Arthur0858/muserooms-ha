@@ -144,7 +144,7 @@ object HaDailySummary {
     /**
      * Builds today's summary lines:
      * - Each room's today temperature min–max and humidity min–max (when samples exist today)
-     * - Each appliance finish event today (`"滾筒 14:05 完成"` / `"Washer finished at 14:05"`),
+     * - Each appliance finish event today (`"洗衣機 14:05 完成"` / `"Washer finished at 14:05"`),
      *   or `"今日家電：無"` / `"Appliances today: none"` when none occurred.
      */
     fun build(

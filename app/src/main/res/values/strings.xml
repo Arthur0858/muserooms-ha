@@ -539,8 +539,11 @@
     <string name="ha_editor_section_widget_shortcuts">Home widget &amp; shortcuts</string>
     <string name="ha_editor_widget_enabled">Enable home screen widget</string>
     <string name="ha_editor_widget_privacy">Hide home status on widget (privacy mode)</string>
+    <string name="ha_editor_widget_follow_display">Follow dashboard theme &amp; text size</string>
     <string name="ha_editor_add_widget">Add home screen widget</string>
     <string name="ha_editor_lock_screen_shortcuts">Show silent quick-access notification</string>
     <string name="ha_editor_err_invalid_watchdog">Watchdog silent interval must be between 2 and 240 minutes</string>
     <string name="ha_editor_err_invalid_memory_guard">Memory guard limits are out of range</string>
+    <string name="ha_about_title">About &amp; what\'s new</string>
+    <string name="ha_upgrade_notice_title">Updated to %1$s</string>
 </resources>

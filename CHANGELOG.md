@@ -2,73 +2,99 @@
 
 All notable changes to this fork are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases are on
-[GitHub Releases](https://github.com/muserooms/android/releases). For every difference from
+[GitHub Releases](https://github.com/Arthur0858/muserooms-ha/releases). For every difference from
 [nuitsjp/echo-muse](https://github.com/nuitsjp/echo-muse), see
 [docs/ja/fork-changes.md](docs/ja/fork-changes.md) (Japanese).
 
 ## [Unreleased]
 
-- Added automatic connection/refresh recovery watchdog (`HaWatchdog`, `watchdog: { enabled, silent_minutes }`)
-  with silent-WebSocket exponential backoff (15 → 30 → 60 min), stuck-connecting / stuck-REST-refresh
-  recovery with generation guards, 5-per-10-min rate limiting, 20-entry secret-free recovery log,
-  and a **Dashboard health** dialog (`HaHealthDialog`) with manual reconnect.
-- Added low-RAM memory guard and performance optimizations (`HaMemoryGuard`, `HaUiCoalescer`,
-  `memory_guard: { enabled, max_entities, max_history_entities }`) with deterministic state trimming,
-  periodic `HaClimateHistory.prune`, `ComponentCallbacks2` and ≥ 85% heap-pressure trimming,
-  500ms/2000ms UI redraw coalescing, deferred trend redraws while the panel is closed, and 60-second
-  battery broadcast caching in `HaPowerSave`.
-- Added home screen AppWidget (`HaDashboardWidget`, `HaWidgetSnapshot`, `widget: { enabled, privacy }`
-  defaulting to privacy mode, atomic display-only snapshot, 30-min stale indicator, in-app pin button),
-  optional silent lock-screen quick-access notification (`lock_screen_shortcuts: false` default,
-  confirmation-gated button actions, detail-free public view), and `ha_`-prefixed dynamic launcher
-  shortcuts (`HaQuickAccess`), plus System tab controls in the Dashboard editor.
-- Added local Android appliance finish notifications (`HaNotifier` with `ha_appliance` / silent
-  `ha_appliance_quiet` channels, `VISIBILITY_PRIVATE` detail-free lock-screen summary, Android 13+
-  `POST_NOTIFICATIONS` permission check and in-editor permission button, `appliance_notify: false`
-  default) that fire once per completion cycle even when TTS is off or during `quiet_hours`.
-- Added unemptied appliance reminders (`HaApplianceReminder`, `appliance_reminder_minutes: 0..240`)
-  with dishwasher air-dry wording, quiet-hours deferral, dismissible panel card, notification/TTS
-  integration, and Dashboard editor controls.
-- Added accessibility text scaling (`text_scale: "normal" | "large" | "extra_large"` with 64dp/80dp
-  touch targets, reduced columns, scrollable wrapped layout, and `contentDescription`), the
-  `night_amber` low-blue-light theme (contrast ≥ 4.5:1), and automatic quiet-hours `night_theme`
-  switching with live preview in the Dashboard editor.
-- Added standby power-save dimming (`HaPowerSave`, `power_save: { enabled, idle_minutes, brightness }`)
-  with touch-consuming wake scrim, low-battery (< 40% unplugged) idle halving, deferred trend
-  redraws, and strict brightness priority (interaction > power save > night mode > system default),
-  plus theme- and power-save-aware burn-in protection (`HaBurnIn`).
-- Added multi-theme support (`HaTheme` / `HaPalette`: `auto`, `dark`, `light`, and `high_contrast`
-  with WCAG contrast ≥ 7:1), live theme switcher in the Dashboard editor preview, centralized
-  per-panel multi-language support (`HaLocale`, `language: "auto" | "en" | "zh-TW" | "ja"`) with
-  complete Japanese `ha_*` translations, and `climate.*` target temperature adjustment (`－` / `＋`
-  via `climate.set_temperature`) in the long-press button details dialog.
-- Added local 24-hour climate trend history (`HaClimateHistory` / `HaHistoryApi` gap backfill),
-  Unicode sparklines, trend arrows, and mini line charts (`HaSparkline` / `HaSparklineView`) in the
-  HA panel (controlled by `trends: true` / `false`), plus a configurable **Today's summary** card
-  (`HaDailySummary` / `HaApplianceLog`, `daily_summary: { enabled, time, speak }`) with TTS
-  support and controls in the Dashboard editor's Rooms tab.
-- Added Home Assistant LAN mDNS auto-discovery (`HaDiscoveryParser` / `HaNsdDiscovery` for
-  `_home-assistant._tcp`) with a **Find Home Assistant** button in the setup wizard and HA URL
-  dialog (with gateway/mDNS fallback candidates), automatic WebSocket capability probe during the
-  setup wizard connection test (falling back to `realtime: "off"` when blocked by a reverse proxy),
-  and an **Open dashboard editor** button on the final wizard checklist.
-- Added an in-app visual **Dashboard editor** (`HaDashboardEditor` / `HaEditorDialog`) accessible
-  from Settings → Home Assistant to add, edit, reorder, and remove buttons, appliances, and room
-  order/aliases with live preview, 20-step undo, validation, offline editing fallback, and
-  unknown-field-preserving atomic save.
-- Added realtime WebSocket push status (`realtime` item via `HaRealtimeStatus`) to the HA setup
-  wizard health-check checklist.
-- Added realtime Home Assistant WebSocket updates (`realtime: "auto"` / `"off"`) with a `● Live`
-  indicator, 5-minute fallback REST polling, and event-driven appliance finish announcements.
-- Added local offline state caching (`offline_cache: true` / `false`) in app-private storage so
-  buttons and the standby status chip display the last known states (`Cached · <age>`) on startup
-  and during Home Assistant restarts.
-- Added an in-app Home Assistant first-time setup wizard (URL → token → connection test → button
-  picker → health-check checklist) offered on first panel open and accessible from Settings.
-- Added Refresh (single-entity state fetch) and Copy id actions to the long-press HA button details
-  dialog.
-- A ringing iPhone wakes the screen from rest. The card with the caller was there, but hidden on the dimmed
-  screen. When the ringing stops and nobody touched the screen, it goes back to rest.
+## [0.2.0-beta] - 2026-12-30
+
+### English
+
+- **Phase 1 — Realtime updates, offline cache & appliance alerts**:
+  - Added Home Assistant WebSocket realtime updates (`realtime: "auto"` / `"off"`) with a `● Live`
+    indicator, 5-minute fallback REST polling, and event-driven appliance finish announcements.
+  - Added local app-private offline state caching (`offline_cache: true` / `false`, `Cached · <age>`)
+    for instant startup and Home Assistant restarts.
+  - Added Refresh (single-entity fetch) and Copy id actions to the long-press button details dialog.
+- **Phase 2 — Visual dashboard editor, setup wizard & mDNS auto-discovery**:
+  - Added an in-app visual **Dashboard editor** (`HaDashboardEditor` / `HaEditorDialog`) for buttons,
+    appliances, and room order/aliases with live preview, 20-step undo, validation, offline editing,
+    and unknown-field-preserving atomic save.
+  - Added a guided first-time setup wizard (URL → token → connection test with 5-second WebSocket
+    probe → button picker → health-check checklist) and LAN mDNS auto-discovery
+    (`_home-assistant._tcp`) with gateway fallback candidates.
+- **Phase 3 — Climate trends, daily summary, themes, languages & climate target temperature**:
+  - Added local 24-hour climate trend history (`HaClimateHistory` / gap-only `/api/history/period`
+    backfill), Unicode sparklines, trend arrows, mini line charts (`trends: true` / `false`), and a
+    configurable **Today's summary** card (`daily_summary: { enabled, time, speak }`) with TTS.
+  - Added multi-theme support (`auto`, `dark`, `light`, `high_contrast` ≥ 7:1 contrast), per-panel
+    multi-language override (`language: "auto" | "en" | "zh-TW" | "ja"` with full Japanese `ha_*`
+    strings), and `climate.*` target temperature controls (`－` / `＋` via `climate.set_temperature`).
+- **Phase 4 — Appliance notifications, accessibility, power save, watchdog, memory guard & widgets**:
+  - Added local Android appliance finish notifications (`HaNotifier`, `appliance_notify: false`
+    default, `VISIBILITY_PRIVATE`, silent `quiet_hours` channel) and unemptied appliance reminders
+    (`appliance_reminder_minutes: 0..240`, dishwasher air-dry wording, quiet-hours deferral).
+  - Added accessibility text scaling (`text_scale: "normal" | "large" | "extra_large"` with 64dp/80dp
+    touch targets and `contentDescription`), `night_amber` low-blue-light theme, automatic
+    quiet-hours `night_theme`, standby power-save dimming (`power_save`), and theme-aware burn-in
+    protection (`HaBurnIn`).
+  - Added automatic connection/refresh recovery watchdog (`HaWatchdog`, `HaHealthDialog`), low-RAM
+    memory guard & UI redraw coalescing (`HaMemoryGuard`, `HaUiCoalescer`), home screen AppWidget
+    (`HaDashboardWidget`, privacy mode default), optional silent lock-screen quick-access
+    notification (`lock_screen_shortcuts`), and `ha_`-prefixed launcher shortcuts.
+- **Phase 5 — Host touch tracking, widget display following, "Taken out" action, About & release automation**:
+  - Added host standby screen touch tracking for power-save idle reset (`HaPowerSave.shouldRecordTouch`
+    / `HaOverlay.onHostTouch`) with `ACTION_MOVE` throttling and zero touch consumption.
+  - Added theme- and text-scale-aware home screen widget styling (`widget.follow_display` default
+    `true`) with per-theme RemoteViews drawables and periodic night-theme recalculation.
+  - Added a private **"Taken out"** notification action (`HaApplianceActionReceiver`,
+    `HaApplianceAckStore`) that cancels only the current completion cycle's reminder and notifications.
+  - Added in-app **About & what's new** (`HaAbout`) with PackageManager version/debug-signing info,
+    trilingual highlights, and a one-time post-upgrade notice (silent on fresh installs).
+  - Added automated release/CI version & changelog validation (`.github/scripts/release_notes.py`),
+    safe debug/signed release publishing workflow, and Robolectric README screenshot generation.
+- Preserved upstream fix: a ringing iPhone wakes the screen from rest and returns to rest when
+  ringing stops if untouched.
+
+### 繁體中文
+
+- **第 1 階段 — WebSocket 即時推送、輪詢備援、離線快取與事件驅動家電提醒**：
+  - 新增 Home Assistant WebSocket 即時更新（`realtime: "auto"` / `"off"`），顯示 `● 即時` 標記，
+    連線時將 REST 輪詢降為每 5 分鐘備援，並以事件驅動即時播報家電完成提醒。
+  - 新增 App 私有空間離線狀態快取（`offline_cache: true` / `false`，顯示 `離線快取 · <時間>`），
+    啟動或 HA 重啟時仍保留最後狀態。
+  - 長按按鈕詳細資訊對話框新增單筆「重新整理」與「複製 id」。
+- **第 2 階段 — App 內視覺化看板編輯器、設定精靈與 mDNS 自動探索**：
+  - 新增 App 內視覺化**看板編輯器**（`HaDashboardEditor` / `HaEditorDialog`），可管理按鈕、家電與
+    房間順序／別名，支援即時預覽、20 步復原、驗證、離線編輯與保留未知欄位的原子寫入。
+  - 新增引導式首次設定精靈（網址 → 權杖 → 連線測試與 5 秒 WebSocket 探測 → 挑選按鈕 → 健康檢查）
+    以及區網 mDNS 自動探索（`_home-assistant._tcp`）與閘道候選位址。
+- **第 3 階段 — 溫濕度趨勢、每日摘要、多主題、多語系與空調目標溫度**：
+  - 新增本機 24 小時溫濕度趨勢（`HaClimateHistory` 與缺口補洞 `/api/history/period`）、迷你方塊圖、
+    趨勢箭頭與折線迷你圖（`trends`），以及可設定的**今日摘要**卡片（`daily_summary`）與語音播報。
+  - 新增多主題（`auto`、`dark`、`light`、`high_contrast` 對比 ≥ 7:1）、HA 面板獨立多語系
+    （`language: "auto" | "en" | "zh-TW" | "ja"`，含完整日文 `ha_*` 字串）與空調目標溫度調整
+    （`－`／`＋` 呼叫 `climate.set_temperature`）。
+- **第 4 階段 — 家電通知與未取出提醒、大字與無障礙、省電防烙印、Watchdog、記憶體保護與桌面小工具**：
+  - 新增本機 Android 家電完成通知（`appliance_notify` 預設 `false`、`VISIBILITY_PRIVATE`、安靜時段走
+    靜音頻道）與未取出提醒（`appliance_reminder_minutes: 0..240`，洗碗機提示開門晾乾、安靜時段延後）。
+  - 新增無障礙大字（`text_scale: "normal" | "large" | "extra_large"`，64dp/80dp 觸控目標與朗讀說明）、
+    低藍光 `night_amber` 主題、`quiet_hours` 自動 `night_theme`、待機省電遮罩（`power_save`）與
+    主題感知防烙印（`HaBurnIn`）。
+  - 新增自動連線／重新整理恢復 Watchdog（`HaWatchdog`、`HaHealthDialog`）、舊機記憶體上限與畫面重繪合併
+    （`HaMemoryGuard`、`HaUiCoalescer`）、桌面小工具（預設隱私模式）、選填常駐靜音鎖屏快捷通知與
+    `ha_` 啟動器快捷。
+- **第 5 階段 — 底層觸控、小工具跟隨主題、「已取出」動作、版本更新內容與發布自動化**：
+  - 新增底層待機畫面觸控追蹤以重設省電閒置計時（`ACTION_MOVE` 節流、不消費觸控）。
+  - 新增桌面小工具跟隨看板主題與文字大小（`widget.follow_display` 預設 `true`）。
+  - 家電完成與未取出通知新增私密「**已取出**」動作按鈕，僅取消該家電本次完成週期的提醒與通知。
+  - 新增 App 內「**版本與更新內容**」（`HaAbout`），顯示版本號、versionCode、debug 簽章提示與三語更新重點，
+    並於升級後首次開啟 HA 面板提示一次（全新安裝不打擾）。
+  - 新增自動化版本與 CHANGELOG 驗證腳本（`.github/scripts/release_notes.py`）、公開版 CI／Release 發布流程
+    與 Robolectric README 自動截圖流程。
+- 保留上游修正：iPhone 來電喚醒待機畫面，未操作且響鈴停止後回到省電待機。
 
 ## [0.3.3] - 2026-12-28
 

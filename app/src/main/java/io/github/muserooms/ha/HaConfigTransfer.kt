@@ -248,7 +248,8 @@ object HaConfigTransfer {
                 "widget",
                 JSONObject()
                     .put("enabled", wg.enabled)
-                    .put("privacy", wg.privacy),
+                    .put("privacy", wg.privacy)
+                    .put("follow_display", wg.followDisplay),
             )
         } else {
             root.remove("widget")
@@ -523,6 +524,9 @@ object HaConfigTransfer {
             }
             if (wg.has("privacy") && wg.opt("privacy") !is Boolean) {
                 return "widget.privacy must be a boolean"
+            }
+            if (wg.has("follow_display") && wg.opt("follow_display") !is Boolean) {
+                return "widget.follow_display must be a boolean"
             }
         }
         if (root.has("lock_screen_shortcuts") && root.opt("lock_screen_shortcuts") !is Boolean) {

@@ -538,8 +538,11 @@
     <string name="ha_editor_section_widget_shortcuts">ホームウィジェットとショートカット</string>
     <string name="ha_editor_widget_enabled">ホーム画面ウィジェットを有効にする</string>
     <string name="ha_editor_widget_privacy">プライバシーモード（ウィジェットに状態を表示しない）</string>
+    <string name="ha_editor_widget_follow_display">パネルのテーマと文字サイズに合わせる</string>
     <string name="ha_editor_add_widget">ホーム画面にウィジェットを追加</string>
     <string name="ha_editor_lock_screen_shortcuts">サイレント常駐ショートカット通知を表示</string>
     <string name="ha_editor_err_invalid_watchdog">自動復旧の待機時間は2〜240分の範囲で指定してください</string>
     <string name="ha_editor_err_invalid_memory_guard">メモリ保護の上限が範囲外です</string>
+    <string name="ha_about_title">バージョンと更新内容</string>
+    <string name="ha_upgrade_notice_title">%1$s に更新されました</string>
 </resources>

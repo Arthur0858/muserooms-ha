@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.util.Log
+import android.view.MotionEvent
 
 /** Power-saving standby configuration inside dashboard.json (`power_save`). */
 data class HaPowerSaveConfig(
@@ -31,7 +32,58 @@ object HaPowerSave {
     const val LOW_BATTERY_THRESHOLD = 40
     const val QUIET_WAKE_GRACE_MS = 60_000L
     const val BATTERY_CACHE_TTL_MS = 60_000L
+    const val TOUCH_MOVE_THROTTLE_MS = 1_000L
     const val SYSTEM_DEFAULT_BRIGHTNESS = -1.0f
+
+    /** Classification of a [MotionEvent.getActionMasked] value for power-save idle tracking. */
+    enum class TouchActivity { IMMEDIATE, THROTTLED, IGNORE }
+
+    /**
+     * Classifies [actionMasked]:
+     * - ACTION_DOWN, ACTION_UP, ACTION_POINTER_DOWN -> [TouchActivity.IMMEDIATE]
+     * - ACTION_MOVE -> [TouchActivity.THROTTLED]
+     * - ACTION_CANCEL and all other actions -> [TouchActivity.IGNORE]
+     */
+    fun classifyTouchAction(actionMasked: Int): TouchActivity = when (actionMasked) {
+        MotionEvent.ACTION_DOWN,
+        MotionEvent.ACTION_UP,
+        MotionEvent.ACTION_POINTER_DOWN,
+        -> TouchActivity.IMMEDIATE
+        MotionEvent.ACTION_MOVE -> TouchActivity.THROTTLED
+        else -> TouchActivity.IGNORE
+    }
+
+    /**
+     * Returns true when a host touch with [actionMasked] at [nowMs] (System.currentTimeMillis clock)
+     * should update [lastRecordedMs]. Throttles ACTION_MOVE to at most once per [moveThrottleMs],
+     * adopts [nowMs] when the wall clock jumps backward, and never inspects coordinates.
+     */
+    fun shouldRecordTouch(
+        actionMasked: Int,
+        nowMs: Long,
+        lastRecordedMs: Long,
+        moveThrottleMs: Long = TOUCH_MOVE_THROTTLE_MS,
+    ): Boolean = when (classifyTouchAction(actionMasked)) {
+        TouchActivity.IMMEDIATE -> true
+        TouchActivity.THROTTLED -> {
+            if (lastRecordedMs <= 0L) true
+            else if (nowMs < lastRecordedMs) true
+            else (nowMs - lastRecordedMs) >= moveThrottleMs
+        }
+        TouchActivity.IGNORE -> false
+    }
+
+    /** Returns [nowMs] when [shouldRecordTouch] is true, otherwise keeps [lastRecordedMs]. */
+    fun recordTouch(
+        actionMasked: Int,
+        nowMs: Long,
+        lastRecordedMs: Long,
+        moveThrottleMs: Long = TOUCH_MOVE_THROTTLE_MS,
+    ): Long = if (shouldRecordTouch(actionMasked, nowMs, lastRecordedMs, moveThrottleMs)) {
+        nowMs
+    } else {
+        lastRecordedMs
+    }
 
     @Volatile private var cachedBatteryAtMs: Long = 0L
     @Volatile private var cachedBattery: Pair<Int?, Boolean?> = null to null

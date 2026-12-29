@@ -5,7 +5,9 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.Configuration
 import android.util.Log
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import io.github.muserooms.R
@@ -13,6 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.time.Instant
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -21,6 +24,7 @@ import java.util.Locale
 data class HaWidgetConfig(
     val enabled: Boolean = true,
     val privacy: Boolean = true,
+    val followDisplay: Boolean = true,
 )
 
 /**
@@ -34,19 +38,25 @@ data class HaWidgetSnapshot(
     val updatedAtMs: Long = 0L,
     val privacy: Boolean = true,
     val enabled: Boolean = true,
+    val themeMode: String = HaTheme.DARK_MODE,
+    val textScale: String = HaTheme.TEXT_SCALE_NORMAL,
+    val followDisplay: Boolean = true,
 ) {
     /** True when the snapshot is older than [STALE_MS] (30 minutes). */
     fun isStale(nowMs: Long): Boolean =
         updatedAtMs > 0L && (nowMs - updatedAtMs) >= STALE_MS
 
-    /** Compares visible content fields (ignoring timestamp) to skip redundant widget redraws. */
+    /** Compares visible content and style fields (ignoring timestamp) to skip redundant widget redraws. */
     fun contentEquals(other: HaWidgetSnapshot?): Boolean {
         if (other == null) return false
         return connected == other.connected &&
             appliances == other.appliances &&
             climateSummary == other.climateSummary &&
             privacy == other.privacy &&
-            enabled == other.enabled
+            enabled == other.enabled &&
+            themeMode == other.themeMode &&
+            textScale == other.textScale &&
+            followDisplay == other.followDisplay
     }
 
     /** Serializes this snapshot to JSON (version 1). Contains no tokens, URLs, or entity IDs. */
@@ -63,15 +73,20 @@ data class HaWidgetSnapshot(
             .put("updated_at_ms", updatedAtMs)
             .put("privacy", privacy)
             .put("enabled", enabled)
+            .put("theme_mode", HaWidgetStyle.normalizeConcreteTheme(themeMode))
+            .put("text_scale", HaTheme.normalizeTextScale(textScale))
+            .put("follow_display", followDisplay)
             .toString()
     }
 
-    /** Formats this snapshot into localized widget text fields. */
+    /** Formats this snapshot into localized widget text fields, applying [style] line limits if given. */
     fun toDisplay(
         nowMs: Long,
         langTag: String,
         zone: ZoneId = ZoneId.systemDefault(),
+        style: HaWidgetStyle? = null,
     ): HaWidgetDisplay {
+        val effectiveStyle = style ?: HaWidgetStyle.forConcrete(themeMode, textScale, followDisplay)
         val title = when (langTag) {
             HaLocale.ZH_TW -> "家庭控制"
             HaLocale.JA -> "ホーム操作"
@@ -143,13 +158,23 @@ data class HaWidgetSnapshot(
             ""
         }
 
-        val cleanClimate = climateSummary.trim()
+        val maxApps = effectiveStyle.maxAppliances.coerceIn(1, MAX_APPLIANCES)
+        val appText = appliances.take(maxApps).joinToString(" · ")
+
+        val climateParts = climateSummary
+            .split(" · ")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .take(effectiveStyle.maxClimateRooms.coerceAtLeast(1))
+        val cleanClimate = climateParts.joinToString(" · ")
+        val showClimate = cleanClimate.isNotEmpty() &&
+            !(effectiveStyle.hideClimateWhenAppliancesShown && appText.isNotEmpty())
         return HaWidgetDisplay(
             title = title,
             statusLine = statusBase + staleTag,
-            appliancesText = appliances.take(MAX_APPLIANCES).joinToString(" · "),
-            climateText = cleanClimate,
-            showClimate = cleanClimate.isNotEmpty(),
+            appliancesText = appText,
+            climateText = if (showClimate) cleanClimate else "",
+            showClimate = showClimate,
             updatedText = timeText,
         )
     }
@@ -167,7 +192,8 @@ data class HaWidgetSnapshot(
 
         /**
          * Builds a widget snapshot from current [states] and [cfg].
-         * When `widget.privacy` is true or `widget.enabled` is false, omits all home state.
+         * When `widget.privacy` is true or `widget.enabled` is false, omits all home state while
+         * still recording the non-sensitive display style so style changes trigger redraws.
          */
         fun build(
             states: List<HaEntity>,
@@ -175,8 +201,11 @@ data class HaWidgetSnapshot(
             connected: Boolean,
             nowMs: Long,
             offlineLabel: String = HaStatus.DEFAULT_OFFLINE_LABEL,
+            minuteOfDay: Int = 12 * 60,
+            systemNight: Boolean = true,
         ): HaWidgetSnapshot {
             val wc = cfg.widget
+            val style = HaWidgetStyle.resolve(cfg, minuteOfDay, systemNight)
             if (!wc.enabled || wc.privacy) {
                 return HaWidgetSnapshot(
                     connected = false,
@@ -185,6 +214,9 @@ data class HaWidgetSnapshot(
                     updatedAtMs = 0L,
                     privacy = wc.privacy,
                     enabled = wc.enabled,
+                    themeMode = style.themeMode,
+                    textScale = style.textScale,
+                    followDisplay = style.followDisplay,
                 )
             }
             val byId = states.associateBy { it.entityId }
@@ -215,10 +247,13 @@ data class HaWidgetSnapshot(
                 updatedAtMs = nowMs,
                 privacy = false,
                 enabled = true,
+                themeMode = style.themeMode,
+                textScale = style.textScale,
+                followDisplay = style.followDisplay,
             )
         }
 
-        /** Parses JSON produced by [toJson]; returns null on malformed input. */
+        /** Parses JSON produced by [toJson]; returns null on malformed input. Old snapshots without style fields use defaults. */
         fun fromJson(text: String): HaWidgetSnapshot? {
             val root = try {
                 JSONObject(text.removePrefix("\uFEFF"))
@@ -242,6 +277,9 @@ data class HaWidgetSnapshot(
                 updatedAtMs = updatedAt,
                 privacy = (root.opt("privacy") as? Boolean) ?: true,
                 enabled = (root.opt("enabled") as? Boolean) ?: true,
+                themeMode = HaWidgetStyle.normalizeConcreteTheme(root.opt("theme_mode") as? String),
+                textScale = HaTheme.normalizeTextScale(root.opt("text_scale") as? String),
+                followDisplay = (root.opt("follow_display") as? Boolean) ?: true,
             )
         }
 
@@ -347,13 +385,31 @@ class HaDashboardWidget : AppWidgetProvider() {
         ) {
             val cfg = HaDashboardConfig.load(context)
             val langTag = HaLocale.pick(cfg.language, Locale.getDefault())
+            val nowTime = LocalTime.now()
+            val minuteOfDay = nowTime.hour * 60 + nowTime.minute
+            val systemNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            val style = HaWidgetStyle.resolve(cfg, minuteOfDay, systemNight)
             val snapshot = if (!cfg.widget.enabled || cfg.widget.privacy) {
-                HaWidgetSnapshot(privacy = cfg.widget.privacy, enabled = cfg.widget.enabled)
+                HaWidgetSnapshot(
+                    privacy = cfg.widget.privacy,
+                    enabled = cfg.widget.enabled,
+                    themeMode = style.themeMode,
+                    textScale = style.textScale,
+                    followDisplay = style.followDisplay,
+                )
             } else {
                 HaWidgetSnapshot.load(HaWidgetSnapshot.file(context))
-                    ?: HaWidgetSnapshot(privacy = false, enabled = true)
+                    ?: HaWidgetSnapshot(
+                        privacy = false,
+                        enabled = true,
+                        themeMode = style.themeMode,
+                        textScale = style.textScale,
+                        followDisplay = style.followDisplay,
+                    )
             }
-            val display = snapshot.toDisplay(System.currentTimeMillis(), langTag)
+            val display = snapshot.toDisplay(System.currentTimeMillis(), langTag, style = style)
+            val bgRes = HaWidgetStyle.backgroundDrawableRes(style.themeMode)
             val openIntent = HaQuickAccess.intentOpenPanel(context)
             val pendingOpen = PendingIntent.getActivity(
                 context,
@@ -364,6 +420,23 @@ class HaDashboardWidget : AppWidgetProvider() {
 
             for (appWidgetId in appWidgetIds) {
                 val views = RemoteViews(context.packageName, R.layout.ha_dashboard_widget).apply {
+                    setInt(R.id.ha_widget_root, "setBackgroundResource", bgRes)
+
+                    setTextColor(R.id.ha_widget_title, style.primaryTextColor)
+                    setTextColor(R.id.ha_widget_status, style.secondaryTextColor)
+                    setTextColor(R.id.ha_widget_appliances, style.primaryTextColor)
+                    setTextColor(R.id.ha_widget_climate, style.accentTextColor)
+                    setTextColor(R.id.ha_widget_updated, style.secondaryTextColor)
+
+                    setTextViewTextSize(R.id.ha_widget_title, TypedValue.COMPLEX_UNIT_SP, style.titleSp)
+                    setTextViewTextSize(R.id.ha_widget_status, TypedValue.COMPLEX_UNIT_SP, style.statusSp)
+                    setTextViewTextSize(R.id.ha_widget_appliances, TypedValue.COMPLEX_UNIT_SP, style.appliancesSp)
+                    setTextViewTextSize(R.id.ha_widget_climate, TypedValue.COMPLEX_UNIT_SP, style.climateSp)
+                    setTextViewTextSize(R.id.ha_widget_updated, TypedValue.COMPLEX_UNIT_SP, style.updatedSp)
+
+                    setInt(R.id.ha_widget_appliances, "setMaxLines", style.appliancesMaxLines)
+                    setInt(R.id.ha_widget_climate, "setMaxLines", style.climateMaxLines)
+
                     setTextViewText(R.id.ha_widget_title, display.title)
                     setTextViewText(R.id.ha_widget_status, display.statusLine)
 

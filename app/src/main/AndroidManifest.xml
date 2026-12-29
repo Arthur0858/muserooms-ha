@@ -122,6 +122,10 @@
                 android:resource="@xml/ha_dashboard_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".ha.HaApplianceActionReceiver"
+            android:exported="false" />
+
     </application>
 
 </manifest>

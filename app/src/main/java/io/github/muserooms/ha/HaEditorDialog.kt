@@ -923,6 +923,14 @@ object HaEditorDialog {
                 if (editor.setWidget(editor.config.widget.enabled, checked)) onChanged()
             }
         })
+        wgBox.addView(CheckBox(activity).apply {
+            text = activity.getString(R.string.ha_editor_widget_follow_display)
+            setTextColor(sectionText)
+            isChecked = wg.followDisplay
+            setOnCheckedChangeListener { _, checked ->
+                if (editor.setWidget(editor.config.widget.enabled, editor.config.widget.privacy, checked)) onChanged()
+            }
+        })
         wgBox.addView(
             actionButton(R.string.ha_editor_add_widget) {
                 val ok = HaDashboardWidget.requestPin(activity)

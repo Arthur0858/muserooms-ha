@@ -185,7 +185,7 @@ class HaApplianceAlertTrackerTest {
     }
 
     @Test fun cjkPhraseHasNoSpace() {
-        assertEquals("滾筒已完成", HaApplianceAlertTracker.phrase("滾筒", "已完成"))
+        assertEquals("洗衣機已完成", HaApplianceAlertTracker.phrase("洗衣機", "已完成"))
         assertEquals("Washer Finished", HaApplianceAlertTracker.phrase("Washer", "Finished"))
     }
 }

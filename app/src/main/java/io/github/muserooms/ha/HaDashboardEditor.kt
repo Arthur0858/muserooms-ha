@@ -257,7 +257,10 @@ class HaDashboardEditor(private val initial: HaDashboardConfig) {
     fun setWidget(
         enabled: Boolean,
         privacy: Boolean = current.widget.privacy,
-    ): Boolean = pushAndSet(current.copy(widget = HaWidgetConfig(enabled = enabled, privacy = privacy)))
+        followDisplay: Boolean = current.widget.followDisplay,
+    ): Boolean = pushAndSet(
+        current.copy(widget = HaWidgetConfig(enabled = enabled, privacy = privacy, followDisplay = followDisplay)),
+    )
 
     fun setLockScreenShortcuts(enabled: Boolean): Boolean =
         pushAndSet(current.copy(lockScreenShortcuts = enabled))

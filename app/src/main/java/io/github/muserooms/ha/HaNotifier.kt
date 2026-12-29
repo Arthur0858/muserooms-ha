@@ -112,6 +112,32 @@ object HaNotifier {
         else -> if (quiet) "Appliance alerts (quiet)" else "Appliance alerts"
     }
 
+    /** Localized action button label for marking an appliance as taken out. */
+    fun takenOutActionLabel(langTag: String): String = when (langTag) {
+        HaLocale.ZH_TW -> "已取出"
+        HaLocale.JA -> "取り出し済み"
+        else -> "Taken out"
+    }
+
+    /** Cancels both the finished and reminder notifications for [label] only. */
+    fun cancelApplianceNotifications(context: Context, label: String): Boolean {
+        val clean = label.trim()
+        if (clean.isEmpty()) return false
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        if (nm == null) {
+            Log.w(TAG, "Cannot cancel appliance notifications: NotificationManager unavailable")
+            return false
+        }
+        return try {
+            nm.cancel(finishedNotificationId(clean))
+            nm.cancel(reminderNotificationId(clean))
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to cancel appliance notifications: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
     /** True when the app currently has permission to post notifications. */
     fun hasPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= 33) {
@@ -202,6 +228,8 @@ object HaNotifier {
         atMs: Long,
         quiet: Boolean,
         language: String = HaLocale.AUTO,
+        entityId: String = "",
+        cycleAtMs: Long = atMs,
     ): Boolean {
         val langTag = HaLocale.pick(language, Locale.getDefault())
         return postNotification(
@@ -212,6 +240,9 @@ object HaNotifier {
             atMs = atMs,
             quiet = quiet,
             langTag = langTag,
+            entityId = entityId,
+            label = label,
+            cycleAtMs = cycleAtMs,
         )
     }
 
@@ -226,6 +257,8 @@ object HaNotifier {
         atMs: Long,
         quiet: Boolean,
         language: String = HaLocale.AUTO,
+        entityId: String = "",
+        cycleAtMs: Long = atMs,
     ): Boolean {
         val langTag = HaLocale.pick(language, Locale.getDefault())
         return postNotification(
@@ -236,6 +269,9 @@ object HaNotifier {
             atMs = atMs,
             quiet = quiet,
             langTag = langTag,
+            entityId = entityId,
+            label = label,
+            cycleAtMs = cycleAtMs,
         )
     }
 
@@ -247,6 +283,9 @@ object HaNotifier {
         atMs: Long,
         quiet: Boolean,
         langTag: String,
+        entityId: String,
+        label: String,
+        cycleAtMs: Long,
     ): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -273,6 +312,7 @@ object HaNotifier {
             )
         }
 
+        // Lock-screen public notification: detail-free and intentionally has NO action buttons.
         val publicNotification = Notification.Builder(context, chId)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(publicTitle(langTag))
@@ -292,6 +332,12 @@ object HaNotifier {
             .setPublicVersion(publicNotification)
         if (contentIntent != null) {
             builder.setContentIntent(contentIntent)
+        }
+        if (entityId.isNotBlank() && cycleAtMs > 0L) {
+            val takenOutPi = HaApplianceActionReceiver.buildPendingIntent(context, entityId, label, cycleAtMs)
+            builder.addAction(
+                Notification.Action.Builder(null, takenOutActionLabel(langTag), takenOutPi).build(),
+            )
         }
 
         return try {

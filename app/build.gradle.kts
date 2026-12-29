@@ -19,8 +19,9 @@ android {
         applicationId = "io.github.arthur0858.museroomsha"
         minSdk = 30
         targetSdk = 34
-        versionCode = 10
-        versionName = "0.3.3"
+        // Next public fork release after v0.1.0-beta; intentionally uses 0.2.0-beta (Android upgrades use versionCode).
+        versionCode = 11
+        versionName = "0.2.0-beta"
         buildConfigField("String", "MUSE_GADGET_SDK_VERSION", "\"$museGadgetSdkVersion\"")
         // Where the app looks for new versions (GitHub Releases).
         // Empty: this edition does not check the upstream releases for updates.
@@ -68,6 +69,7 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -81,4 +83,5 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.json)
+    testImplementation(libs.robolectric)
 }

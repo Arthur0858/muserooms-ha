@@ -225,6 +225,15 @@ object HaTheme {
         else -> normalize(mode)
     }
 
+    /** Resolves the effective concrete theme mode (`"dark"`, `"light"`, `"high_contrast"`, or `"night_amber"`). */
+    fun concreteEffectiveMode(
+        theme: String,
+        nightTheme: String,
+        quietHours: String,
+        minuteOfDay: Int,
+        systemNight: Boolean,
+    ): String = concreteMode(effectiveMode(theme, nightTheme, quietHours, minuteOfDay), systemNight)
+
     /** Returns [color] with its alpha channel replaced by [alpha] (0..255). */
     fun withAlpha(color: Int, alpha: Int): Int =
         ((alpha.coerceIn(0, 255)) shl 24) or (color and 0x00FFFFFF)

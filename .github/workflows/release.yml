@@ -1,17 +1,22 @@
 name: Release
 
-# A tag such as v0.1.0 builds the signed release APK and publishes it as a GitHub Release,
-# with the notes from that version's section of CHANGELOG.md.
+# A tag such as v0.2.0-beta validates versionName/CHANGELOG, builds APKs, and publishes a GitHub Release.
+# Manual workflow_dispatch runs validation and builds without publishing a Release.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
-    name: Build and publish the release APK
+    name: Validate, build and publish APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -20,27 +25,115 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v6
-      - name: Check the tag matches versionName and the changelog
+      - name: Validate version and CHANGELOG
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TAG_NAME: ${{ github.ref_name }}
         run: |
-          v="${GITHUB_REF_NAME#v}"
-          grep -q "versionName = \"$v\"" app/build.gradle.kts || { echo "versionName is not $v"; exit 1; }
-          awk -v v="$v" 'index($0, "## [" v "]") == 1 {f = 1; next} /^## \[/ {if (f) exit} f' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
-          test -s "$RUNNER_TEMP/notes.md" || { echo "CHANGELOG.md has no section for $v"; exit 1; }
-      - name: Test and build the signed release APK
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            python3 .github/scripts/release_notes.py \
+              --tag "$TAG_NAME" \
+              --output "$RUNNER_TEMP/changelog-notes.md" \
+              --github-output "$GITHUB_OUTPUT"
+          else
+            python3 .github/scripts/release_notes.py \
+              --output "$RUNNER_TEMP/changelog-notes.md" \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+      - name: Test and build APKs
+        id: build
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          MUSE_ROOMS_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          test -n "$RELEASE_KEYSTORE_BASE64" || { echo "The RELEASE_KEYSTORE_BASE64 secret is not set"; exit 1; }
-          export MUSE_ROOMS_KEYSTORE="$RUNNER_TEMP/release.jks"
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$MUSE_ROOMS_KEYSTORE"
-          ./gradlew --no-daemon testDebugUnitTest assembleRelease
-          rm -f "$MUSE_ROOMS_KEYSTORE"
-      - name: Publish the release
+          set -euo pipefail
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug
+
+          has_ks=0
+          has_pw=0
+          if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ]; then has_ks=1; fi
+          if [ -n "${RELEASE_KEY_PASSWORD:-}" ]; then has_pw=1; fi
+
+          if [ "$has_ks" -eq 1 ] && [ "$has_pw" -eq 0 ]; then
+            echo "ERROR: Missing secret RELEASE_KEY_PASSWORD (RELEASE_KEYSTORE_BASE64 is set)." >&2
+            exit 1
+          fi
+          if [ "$has_ks" -eq 0 ] && [ "$has_pw" -eq 1 ]; then
+            echo "ERROR: Missing secret RELEASE_KEYSTORE_BASE64 (RELEASE_KEY_PASSWORD is set)." >&2
+            exit 1
+          fi
+
+          if [ "$has_ks" -eq 1 ] && [ "$has_pw" -eq 1 ]; then
+            export MUSE_ROOMS_KEYSTORE="$RUNNER_TEMP/release.jks"
+            export MUSE_ROOMS_KEY_PASSWORD="$RELEASE_KEY_PASSWORD"
+            trap 'rm -f "$MUSE_ROOMS_KEYSTORE"' EXIT
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$MUSE_ROOMS_KEYSTORE"
+            ./gradlew --no-daemon assembleRelease
+            rm -f "$MUSE_ROOMS_KEYSTORE"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No release signing secrets configured; building debug APK only."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Prepare release assets and notes
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          SIGNED: ${{ steps.build.outputs.signed }}
+        run: |
+          set -euo pipefail
+          assets_dir="$RUNNER_TEMP/assets"
+          rm -rf "$assets_dir"
+          mkdir -p "$assets_dir"
+
+          debug_apk="muserooms-ha-v${VERSION}-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$assets_dir/$debug_apk"
+
+          if [ "$SIGNED" = "true" ]; then
+            release_apk="muserooms-ha-v${VERSION}.apk"
+            cp app/build/outputs/apk/release/app-release.apk "$assets_dir/$release_apk"
+          fi
+
+          (
+            cd "$assets_dir"
+            sha256sum *.apk > SHA256SUMS
+          )
+
+          cp "$RUNNER_TEMP/changelog-notes.md" "$RUNNER_TEMP/release-notes.md"
+          if [ "$SIGNED" = "true" ]; then
+            cat >> "$RUNNER_TEMP/release-notes.md" <<EOF
+
+---
+
+### Signing / 簽章說明
+
+- **English**: \`muserooms-ha-v${VERSION}.apk\` is signed with the release key. \`muserooms-ha-v${VERSION}-debug.apk\` is also attached for debugging and ADB \`run-as\`.
+- **繁體中文**：\`muserooms-ha-v${VERSION}.apk\` 為正式金鑰簽章版本；另附 \`muserooms-ha-v${VERSION}-debug.apk\` 供除錯與 ADB \`run-as\` 使用。
+EOF
+          else
+            cat >> "$RUNNER_TEMP/release-notes.md" <<EOF
+
+---
+
+### Signing / 簽章說明
+
+- **English**: This release provides a **debug-signed APK** (\`muserooms-ha-v${VERSION}-debug.apk\`). Debug signing keys may differ across build environments; if upgrading from an APK signed by a different debug key, uninstall the previous build first.
+- **繁體中文**：本發行版提供的是 **debug 簽章 APK**（\`muserooms-ha-v${VERSION}-debug.apk\`）。不同建置環境產生的 debug 簽章可能不同；若從其他環境簽章的舊版升級失敗，請先移除舊版再安裝。
+EOF
+          fi
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
         run: |
-          apk="muse-rooms-$GITHUB_REF_NAME.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$apk"
-          sha256sum "$apk" > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" "$apk" SHA256SUMS --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          set -euo pipefail
+          python3 .github/scripts/publish_release.py \
+            --repo "$GH_REPO" \
+            --tag "$TAG_NAME" \
+            --assets-dir "$RUNNER_TEMP/assets" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            --prerelease "$PRERELEASE"

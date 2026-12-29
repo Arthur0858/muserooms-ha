@@ -138,9 +138,13 @@ class HaOverlay(private val activity: Activity) {
         main.post { backoff.reset(); onConfigChanged() }
     }
     private val reloadListener: () -> Unit = { main.post { reloadDashboard(force = true) } }
+    private val ackListener: (HaApplianceActionPayload) -> Unit = { payload ->
+        main.post { onApplianceTakenOut(payload) }
+    }
     private val alerts = HaApplianceAlertTracker()
     private var reminder = HaApplianceReminder(0)
     private val activeReminders = LinkedHashMap<String, String>()
+    @Volatile private var persistedAcks: Map<String, Long> = emptyMap()
     private var lastReminderCheckMinute = -1L
     private val backoff = HaReconnectBackoff(baseMs = POLL_MS, maxMs = POLL_MS)
     private var wsClient: HaWsClient? = null
@@ -215,6 +219,7 @@ class HaOverlay(private val activity: Activity) {
     private var trendsDirtyWhilePowerSave = false
     private var lastAppliedBrightness: Float = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     private var wizardOffered = false
+    private var upgradeNoticeChecked = false
 
     init {
         dashboard = HaDashboardConfig.load(activity)
@@ -246,6 +251,7 @@ class HaOverlay(private val activity: Activity) {
         content.addView(root, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         config.registerListener(prefsListener)
         HaDashboardReload.register(reloadListener)
+        HaApplianceAckBus.register(ackListener)
         activity.registerComponentCallbacks(memoryCallbacks)
         HaHealthMonitor.reconnectHandler = { main.post { manualReconnect() } }
         if (dashboard.offlineCache) {
@@ -292,6 +298,7 @@ class HaOverlay(private val activity: Activity) {
         stopRealtime()
         config.unregisterListener(prefsListener)
         HaDashboardReload.unregister(reloadListener)
+        HaApplianceAckBus.unregister(ackListener)
         HaHealthMonitor.reconnectHandler = null
         try {
             activity.unregisterComponentCallbacks(memoryCallbacks)
@@ -337,6 +344,29 @@ class HaOverlay(private val activity: Activity) {
         if (!panelOpen) return false
         closePanel()
         return true
+    }
+
+    /**
+     * Observes touch activity on the host Activity without consuming events or storing coordinates.
+     * Resets the power-save idle timer; wakes immediately if power-save dimming is currently active,
+     * otherwise updates only the timestamp without redrawing the panel.
+     */
+    fun onHostTouch(ev: MotionEvent) {
+        val nowMs = System.currentTimeMillis()
+        if (!HaPowerSave.shouldRecordTouch(ev.actionMasked, nowMs, lastInteractionMs)) return
+        lastInteractionMs = nowMs
+        if (dashboard.powerSave.enabled && powerSaveActive) {
+            if (dimScrim.visibility == View.VISIBLE && ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                // Allow dimScrim's own touch listener to consume this wake tap first so underlying
+                // controls are not triggered; if the host Activity swallows the touch before
+                // dimScrim sees it, this posted wake still restores brightness and hides the scrim.
+                main.post {
+                    if (powerSaveActive) wakeFromPowerSave()
+                }
+            } else {
+                wakeFromPowerSave()
+            }
+        }
     }
 
     val panelOpen: Boolean get() = panel.visibility == View.VISIBLE
@@ -774,6 +804,11 @@ class HaOverlay(private val activity: Activity) {
             } else {
                 trendsDirtyWhilePowerSave = true
             }
+            updateWidgetSnapshot(
+                connected = realtimeConnected || (lastErrorText.isEmpty() && lastStates.isNotEmpty()),
+                cfg = dashboard,
+                urgent = true,
+            )
         }
     }
 
@@ -905,6 +940,10 @@ class HaOverlay(private val activity: Activity) {
                     .setNegativeButton(str(R.string.ha_wizard_later), null)
                     .show()
             }
+        }
+        if (!upgradeNoticeChecked) {
+            upgradeNoticeChecked = true
+            HaAbout.maybeShowUpgradeNotice(activity, dashboard.language)
         }
         if (lastStates.isNotEmpty()) {
             flushUiRedraw(force = true)
@@ -1181,8 +1220,8 @@ class HaOverlay(private val activity: Activity) {
             }
         }
 
-        val finishedEvents = announceFinished(stateList, cfg)
-        checkApplianceReminders(stateList, cfg)
+        val finishedEvents = announceFinished(stateList, cfg, nowMs)
+        checkApplianceReminders(stateList, cfg, nowMs)
         checkDailySummary(cfg)
         maybeSaveCache(cfg)
         maybeSaveHistory(nowMs)
@@ -1321,6 +1360,7 @@ class HaOverlay(private val activity: Activity) {
         if (io.isShutdown) return
         val historyFile = File(activity.filesDir, HaClimateHistory.RELATIVE_PATH)
         val logFile = File(activity.filesDir, HaApplianceLog.RELATIVE_PATH)
+        val ackFile = HaApplianceAckStore.file(activity)
         io.execute {
             val loadedHistory = HaClimateHistory.load(historyFile)
             val nowMs = System.currentTimeMillis()
@@ -1336,8 +1376,26 @@ class HaOverlay(private val activity: Activity) {
             for ((label, atMs) in loadedLog.entries(nowMs, zone)) {
                 applianceLog.record(label, atMs, zone)
             }
+            val loadedAcks = HaApplianceAckStore.load(ackFile)
             main.post {
                 if (activity.isFinishing || activity.isDestroyed) return@post
+                if (loadedAcks.isNotEmpty()) {
+                    val merged = LinkedHashMap(persistedAcks)
+                    for ((id, ts) in loadedAcks) {
+                        val prev = merged[id]
+                        if (prev == null || ts > prev) merged[id] = ts
+                    }
+                    persistedAcks = merged
+                    reminder.applyAcknowledgements(merged)
+                    var removedAny = false
+                    for ((id, ts) in merged) {
+                        val cur = reminder.currentCycleId(id)
+                        if ((cur == null || ts >= cur) && activeReminders.remove(id) != null) {
+                            removedAny = true
+                        }
+                    }
+                    if (removedAny) renderReminderCard()
+                }
                 if (lastStates.isNotEmpty()) {
                     val stateList = lastStates.values.toList()
                     val statusLine = HaStatus.lineWithTrends(
@@ -1822,16 +1880,29 @@ class HaOverlay(private val activity: Activity) {
     }
 
     /** Handles appliance completion: logs, posts local notifications (even if TTS off / quiet), wakes if non-quiet, and speaks when allowed. Returns true if any finish event fired. */
-    private fun announceFinished(states: List<HaEntity>, cfg: HaDashboardConfig): Boolean {
+    private fun announceFinished(
+        states: List<HaEntity>,
+        cfg: HaDashboardConfig,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
         val minuteOfDay = currentMinuteOfDay()
         val events = alerts.onPollEvents(states, cfg, config.ttsEnabled, minuteOfDay)
         if (events.isEmpty()) return false
-        val nowMs = System.currentTimeMillis()
+        val byId = states.associateBy { it.entityId }
         val zone = ZoneId.systemDefault()
         for (ev in events) {
             applianceLog.record(ev.label, nowMs, zone)
             if (cfg.applianceNotify) {
-                HaNotifier.notifyFinished(activity, ev.label, nowMs, ev.quiet, cfg.language)
+                val cycleId = HaApplianceReminder.cycleIdFor(byId[ev.entityId], nowMs)
+                HaNotifier.notifyFinished(
+                    context = activity,
+                    label = ev.label,
+                    atMs = nowMs,
+                    quiet = ev.quiet,
+                    language = cfg.language,
+                    entityId = ev.entityId,
+                    cycleAtMs = cycleId,
+                )
             }
         }
         saveApplianceLogAsync()
@@ -1848,9 +1919,27 @@ class HaOverlay(private val activity: Activity) {
         return true
     }
 
-    private fun checkApplianceReminders(states: List<HaEntity>, cfg: HaDashboardConfig) {
+    private fun onApplianceTakenOut(payload: HaApplianceActionPayload) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val merged = LinkedHashMap(persistedAcks)
+        val prev = merged[payload.entityId]
+        if (prev == null || payload.cycleAtMs > prev) {
+            merged[payload.entityId] = payload.cycleAtMs
+            persistedAcks = merged
+        }
+        if (reminder.acknowledge(payload.entityId, payload.cycleAtMs)) {
+            if (activeReminders.remove(payload.entityId) != null) {
+                renderReminderCard()
+            }
+        }
+    }
+
+    private fun checkApplianceReminders(
+        states: List<HaEntity>,
+        cfg: HaDashboardConfig,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
         if (cfg.applianceReminderMinutes <= 0) return
-        val nowMs = System.currentTimeMillis()
         val minuteOfDay = currentMinuteOfDay()
         val byId = states.associateBy { it.entityId }
         val leftFinished = activeReminders.keys.filter { id ->
@@ -1861,12 +1950,24 @@ class HaOverlay(private val activity: Activity) {
             leftFinished.forEach { activeReminders.remove(it) }
             renderReminderCard()
         }
+        if (persistedAcks.isNotEmpty()) {
+            reminder.applyAcknowledgements(persistedAcks)
+        }
         val events = reminder.onStateEvents(states, cfg, nowMs, minuteOfDay)
         if (events.isEmpty()) return
         for (ev in events) {
             activeReminders[ev.entityId] = ev.message
             if (cfg.applianceNotify) {
-                HaNotifier.notifyReminder(activity, ev.label, ev.message, nowMs, quiet = false, language = cfg.language)
+                HaNotifier.notifyReminder(
+                    context = activity,
+                    label = ev.label,
+                    message = ev.message,
+                    atMs = nowMs,
+                    quiet = false,
+                    language = cfg.language,
+                    entityId = ev.entityId,
+                    cycleAtMs = ev.cycleAtMs,
+                )
             }
         }
         renderReminderCard()
@@ -2176,6 +2277,8 @@ class HaOverlay(private val activity: Activity) {
             connected = connected,
             nowMs = nowMs,
             offlineLabel = HaTexts.sensorOffline(uiContext),
+            minuteOfDay = currentMinuteOfDay(),
+            systemNight = isSystemNight(),
         )
         if (!HaWidgetSnapshot.shouldPushUpdate(lastWidgetSnapshot, next, lastWidgetPushAtMs, nowMs, urgent)) {
             return
@@ -2196,6 +2299,27 @@ class HaOverlay(private val activity: Activity) {
             }
             HaDashboardWidget.pushUpdate(appCtx)
         }
+    }
+
+    /** Test-only entry point to populate deterministic demo state without network I/O or dialogs. */
+    internal fun applyDemoStateForTest(
+        states: List<HaEntity>,
+        historySamples: Map<String, List<HaSample>> = emptyMap(),
+        live: Boolean = true,
+    ) {
+        if (historySamples.isNotEmpty()) {
+            climateHistory.merge(historySamples)
+        }
+        lastStates = states.associateBy { it.entityId }
+        realtimeConnected = live
+        lastErrorText = ""
+        lastErrorTransient = false
+        showingCached = false
+        panel.visibility = View.VISIBLE
+        panel.bringToFront()
+        corner.visibility = View.GONE
+        dimScrim.visibility = View.GONE
+        flushUiRedraw(force = true, cfg = dashboard)
     }
 
     companion object {

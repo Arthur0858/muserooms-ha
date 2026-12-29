@@ -8,22 +8,59 @@ data class HaApplianceReminderEvent(
     val label: String,
     val elapsedMinutes: Int,
     val message: String,
+    val cycleAtMs: Long = 0L,
 )
 
 /**
  * Pure reminder tracker for appliances that remain in [HaDashboardConfig.announceStates] longer
  * than [afterMinutes]. Fires once per finished cycle, resets when the appliance leaves the
- * finished state, and defers reminders during [HaDashboardConfig.quietHours] until quiet hours end.
+ * finished state, defers reminders during [HaDashboardConfig.quietHours] until quiet hours end,
+ * and supports per-cycle "Taken out" acknowledgements without affecting other appliances or newer cycles.
  */
 class HaApplianceReminder(val afterMinutes: Int) {
     private val finishedSinceMs = HashMap<String, Long>()
+    private val activeCycleIdMs = HashMap<String, Long>()
     private val reminded = HashSet<String>()
+    private val acknowledgedCycleMs = HashMap<String, Long>()
     private val missing = setOf("", "unavailable", "unknown")
 
-    /** Clears all tracked completion timestamps and reminded flags. */
+    /** Clears all tracked completion timestamps and reminded flags (preserves cycle acknowledgements). */
     fun reset() {
         finishedSinceMs.clear()
+        activeCycleIdMs.clear()
         reminded.clear()
+    }
+
+    /** Returns the current completion cycle identifier for [entityId], or null when not finished. */
+    fun currentCycleId(entityId: String): Long? = activeCycleIdMs[entityId]
+
+    /**
+     * Marks [entityId] as taken out for completion cycle [cycleAtMs].
+     * Returns true when accepted (i.e. [cycleAtMs] is valid and not older than the currently active
+     * finished cycle); an older notification action never cancels a newer completion cycle.
+     */
+    fun acknowledge(entityId: String, cycleAtMs: Long): Boolean {
+        val id = entityId.trim()
+        if (id.isEmpty() || cycleAtMs <= 0L) return false
+        val currentCycle = activeCycleIdMs[id]
+        if (currentCycle != null && cycleAtMs < currentCycle) {
+            return false
+        }
+        val prev = acknowledgedCycleMs[id]
+        if (prev == null || cycleAtMs > prev) {
+            acknowledgedCycleMs[id] = cycleAtMs
+        }
+        if (currentCycle != null && cycleAtMs >= currentCycle) {
+            reminded += id
+        }
+        return true
+    }
+
+    /** Applies persisted acknowledgements (`entityId -> cycleAtMs`) before evaluating reminders. */
+    fun applyAcknowledgements(acks: Map<String, Long>) {
+        for ((id, cycleAtMs) in acks) {
+            acknowledge(id, cycleAtMs)
+        }
     }
 
     /**
@@ -50,6 +87,7 @@ class HaApplianceReminder(val afterMinutes: Int) {
         val byId = states.associateBy { it.entityId }
         val configuredIds = cfg.appliances.map { it.entityId }.toSet()
         finishedSinceMs.keys.retainAll(configuredIds)
+        activeCycleIdMs.keys.retainAll(configuredIds)
         reminded.retainAll(configuredIds)
 
         val quiet = HaQuietHours.isQuiet(cfg.quietHours, minuteOfDay)
@@ -63,6 +101,11 @@ class HaApplianceReminder(val afterMinutes: Int) {
             if (raw in missing) continue
             if (raw in cfg.announceStates) {
                 val startedAt = finishedSinceMs.getOrPut(a.entityId) { nowMs }
+                val cycleId = activeCycleIdMs.getOrPut(a.entityId) { cycleIdFor(e, startedAt) }
+                val ackedAt = acknowledgedCycleMs[a.entityId]
+                if (ackedAt != null && ackedAt >= cycleId) {
+                    reminded += a.entityId
+                }
                 val elapsedMs = (nowMs - startedAt).coerceAtLeast(0L)
                 if (elapsedMs >= thresholdMs && a.entityId !in reminded && !quiet) {
                     val elapsedMinutes = (elapsedMs / 60_000L).toInt().coerceAtLeast(afterMinutes)
@@ -72,10 +115,12 @@ class HaApplianceReminder(val afterMinutes: Int) {
                         label = a.label,
                         elapsedMinutes = elapsedMinutes,
                         message = formatMessage(a.label, elapsedMinutes, langTag),
+                        cycleAtMs = cycleId,
                     )
                 }
             } else {
                 finishedSinceMs.remove(a.entityId)
+                activeCycleIdMs.remove(a.entityId)
                 reminded.remove(a.entityId)
             }
         }
@@ -85,6 +130,13 @@ class HaApplianceReminder(val afterMinutes: Int) {
     companion object {
         const val MIN_MINUTES = 0
         const val MAX_MINUTES = 240
+
+        /**
+         * Derives a stable completion cycle identifier for [entity]: uses [HaEntity.lastChangedMillis]
+         * when positive (surviving app restarts), otherwise falls back to [fallbackMs].
+         */
+        fun cycleIdFor(entity: HaEntity?, fallbackMs: Long): Long =
+            entity?.lastChangedMillis?.takeIf { it > 0L } ?: fallbackMs
 
         /** True when [label] appears to be a dishwasher (suggests opening the door to air dry). */
         fun isDishwasher(label: String): Boolean {
