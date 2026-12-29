@@ -24,8 +24,35 @@ object HaTheme {
     const val DARK_MODE = "dark"
     const val LIGHT_MODE = "light"
     const val HIGH_CONTRAST_MODE = "high_contrast"
+    const val NIGHT_AMBER_MODE = "night_amber"
+    const val NIGHT_THEME_OFF = "off"
 
-    val ALLOWED_THEMES: Set<String> = linkedSetOf(AUTO, DARK_MODE, LIGHT_MODE, HIGH_CONTRAST_MODE)
+    const val TEXT_SCALE_NORMAL = "normal"
+    const val TEXT_SCALE_LARGE = "large"
+    const val TEXT_SCALE_EXTRA_LARGE = "extra_large"
+
+    val ALLOWED_THEMES: Set<String> = linkedSetOf(
+        AUTO,
+        DARK_MODE,
+        LIGHT_MODE,
+        HIGH_CONTRAST_MODE,
+        NIGHT_AMBER_MODE,
+    )
+
+    val ALLOWED_NIGHT_THEMES: Set<String> = linkedSetOf(
+        NIGHT_THEME_OFF,
+        AUTO,
+        DARK_MODE,
+        LIGHT_MODE,
+        HIGH_CONTRAST_MODE,
+        NIGHT_AMBER_MODE,
+    )
+
+    val ALLOWED_TEXT_SCALES: Set<String> = linkedSetOf(
+        TEXT_SCALE_NORMAL,
+        TEXT_SCALE_LARGE,
+        TEXT_SCALE_EXTRA_LARGE,
+    )
 
     /** Default dark palette, preserving the original HA panel colors. */
     val DARK = HaPalette(
@@ -72,22 +99,130 @@ object HaTheme {
         sparkHum = 0xFF00E5FF.toInt(),
     )
 
+    /** Low-blue-light night amber palette: pure black background, warm amber text (>= 4.5:1). */
+    val NIGHT_AMBER = HaPalette(
+        panelBg = 0xFF000000.toInt(),
+        text = 0xFFD98A1A.toInt(),
+        textMuted = 0xFFB57214.toInt(),
+        idle = 0xFF1A1100.toInt(),
+        active = 0xFF4A2B00.toInt(),
+        activeStroke = 0xFFFFB03B.toInt(),
+        ok = 0xFF1B3A1B.toInt(),
+        error = 0xFF4A1414.toInt(),
+        chipBg = 0xE6000000.toInt(),
+        sparkTemp = 0xFFFFA726.toInt(),
+        sparkHum = 0x88CC7A14.toInt(),
+    )
+
     /** Normalizes a configured theme name; unknown or blank values fall back to `"auto"`. */
     fun normalize(mode: String?): String {
         val m = mode?.trim()?.lowercase(Locale.US).orEmpty()
         return if (m in ALLOWED_THEMES) m else AUTO
     }
 
-    /** True when [mode] is one of `"auto"`, `"dark"`, `"light"`, or `"high_contrast"`. */
+    /** True when [mode] is a supported theme name. */
     fun isValid(mode: String?): Boolean =
         mode?.trim()?.lowercase(Locale.US) in ALLOWED_THEMES
+
+    /** Normalizes `night_theme`; unknown or blank values fall back to `"off"`. */
+    fun normalizeNightTheme(mode: String?): String {
+        val m = mode?.trim()?.lowercase(Locale.US).orEmpty()
+        return if (m in ALLOWED_NIGHT_THEMES) m else NIGHT_THEME_OFF
+    }
+
+    /** True when [mode] is `"off"` or a valid theme mode. */
+    fun isValidNightTheme(mode: String?): Boolean =
+        mode?.trim()?.lowercase(Locale.US) in ALLOWED_NIGHT_THEMES
+
+    /** Normalizes `text_scale`; unknown or blank values fall back to `"normal"`. */
+    fun normalizeTextScale(scale: String?): String {
+        val s = scale?.trim()?.lowercase(Locale.US).orEmpty()
+        return if (s in ALLOWED_TEXT_SCALES) s else TEXT_SCALE_NORMAL
+    }
+
+    /** True when [scale] is `"normal"`, `"large"`, or `"extra_large"`. */
+    fun isValidTextScale(scale: String?): Boolean =
+        scale?.trim()?.lowercase(Locale.US) in ALLOWED_TEXT_SCALES
+
+    /** Font size multiplier for [scale]: 1.0 (normal), 1.3 (large), or 1.6 (extra_large). */
+    fun textScaleMultiplier(scale: String?): Float = when (normalizeTextScale(scale)) {
+        TEXT_SCALE_LARGE -> 1.3f
+        TEXT_SCALE_EXTRA_LARGE -> 1.6f
+        else -> 1.0f
+    }
+
+    /** Minimum touch target height in dp for panel buttons: 48dp normal, 64dp large, 80dp extra_large. */
+    fun minButtonHeightDp(scale: String?): Int = when (normalizeTextScale(scale)) {
+        TEXT_SCALE_LARGE -> 64
+        TEXT_SCALE_EXTRA_LARGE -> 80
+        else -> 48
+    }
+
+    /** Number of button columns given [buttonCount] and [textScale]; large text reduces columns. */
+    fun buttonColumns(buttonCount: Int, textScale: String?): Int = when (normalizeTextScale(textScale)) {
+        TEXT_SCALE_EXTRA_LARGE -> 1
+        TEXT_SCALE_LARGE -> if (buttonCount <= 4) 1 else 2
+        else -> when {
+            buttonCount <= 3 -> 1
+            buttonCount <= 8 -> 2
+            else -> 3
+        }
+    }
+
+    /** True when accessibility enhancements (large text or high contrast) are active. */
+    fun isAccessibleMode(effectiveThemeMode: String?, textScale: String?): Boolean =
+        normalizeTextScale(textScale) != TEXT_SCALE_NORMAL ||
+            normalize(effectiveThemeMode) == HIGH_CONTRAST_MODE
+
+    /** Builds a screen-reader contentDescription combining button [label] and current [stateText]. */
+    fun buttonContentDescription(label: String, stateText: String): String {
+        val l = label.trim()
+        val s = stateText.trim()
+        if (s.isEmpty()) return l
+        if (l.isEmpty()) return s
+        return "$l, $s"
+    }
+
+    /**
+     * Resolves the active theme mode string, automatically switching to [nightTheme] during
+     * [quietHours] when [nightTheme] is not `"off"`, and restoring [theme] outside quiet hours.
+     */
+    fun effectiveMode(
+        theme: String,
+        nightTheme: String,
+        quietHours: String,
+        minuteOfDay: Int,
+    ): String {
+        val nt = normalizeNightTheme(nightTheme)
+        return if (nt != NIGHT_THEME_OFF && HaQuietHours.isQuiet(quietHours, minuteOfDay)) {
+            nt
+        } else {
+            normalize(theme)
+        }
+    }
 
     /** Resolves a theme mode string and system night flag to the active [HaPalette]. */
     fun resolve(mode: String, systemNight: Boolean): HaPalette = when (mode.trim().lowercase(Locale.US)) {
         DARK_MODE -> DARK
         LIGHT_MODE -> LIGHT
         HIGH_CONTRAST_MODE -> HIGH_CONTRAST
+        NIGHT_AMBER_MODE -> NIGHT_AMBER
         else -> if (systemNight) DARK else LIGHT
+    }
+
+    /** Resolves the effective [HaPalette] accounting for `night_theme` during `quiet_hours`. */
+    fun resolveEffective(
+        theme: String,
+        nightTheme: String,
+        quietHours: String,
+        minuteOfDay: Int,
+        systemNight: Boolean,
+    ): HaPalette = resolve(effectiveMode(theme, nightTheme, quietHours, minuteOfDay), systemNight)
+
+    /** Resolves an `"auto"` theme mode into concrete `"dark"` or `"light"` for burn-in policy. */
+    fun concreteMode(mode: String, systemNight: Boolean): String = when (normalize(mode)) {
+        AUTO -> if (systemNight) DARK_MODE else LIGHT_MODE
+        else -> normalize(mode)
     }
 
     /** Returns [color] with its alpha channel replaced by [alpha] (0..255). */

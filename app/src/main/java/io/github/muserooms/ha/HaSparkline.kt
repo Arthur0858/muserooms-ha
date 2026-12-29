@@ -126,6 +126,7 @@ class HaSparklineView(context: Context) : View(context) {
     private var tempSamples: List<HaSample> = emptyList()
     private var humSamples: List<HaSample> = emptyList()
     private var palette: HaPalette = HaTheme.DARK
+    private var textScale: Float = 1.0f
 
     private val density = context.resources.displayMetrics.density
     private val tempPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -150,7 +151,7 @@ class HaSparklineView(context: Context) : View(context) {
         color = palette.textMuted
         textSize = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,
-            9.5f,
+            BASE_LABEL_SP,
             context.resources.displayMetrics,
         )
     }
@@ -163,6 +164,19 @@ class HaSparklineView(context: Context) : View(context) {
         humPaint.color = next.sparkHum
         dotPaint.color = next.sparkTemp
         labelPaint.color = next.textMuted
+        invalidate()
+    }
+
+    /** Applies an absolute text-scale multiplier (never cumulative) to the min/max labels. */
+    fun setTextScale(multiplier: Float) {
+        val clamped = multiplier.coerceIn(1.0f, 1.6f)
+        if (textScale == clamped) return
+        textScale = clamped
+        labelPaint.textSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            BASE_LABEL_SP * textScale,
+            context.resources.displayMetrics,
+        )
         invalidate()
     }
 
@@ -181,7 +195,7 @@ class HaSparklineView(context: Context) : View(context) {
 
         val padH = 4f * density
         val padV = 4f * density
-        val labelWidth = 34f * density
+        val labelWidth = 34f * textScale * density
         val chartLeft = padH
         val chartRight = (w - labelWidth - padH).coerceAtLeast(chartLeft + 1f)
         val chartTop = padV
@@ -253,4 +267,8 @@ class HaSparklineView(context: Context) : View(context) {
     private fun formatVal(v: Double, isTemp: Boolean): String =
         if (isTemp) String.format(Locale.US, "%.1f", v)
         else v.roundToInt().toString()
+
+    companion object {
+        private const val BASE_LABEL_SP = 9.5f
+    }
 }

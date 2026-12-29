@@ -117,10 +117,33 @@
   "offline_cache": true,
   "trends": true,
   "theme": "auto",
+  "night_theme": "off",
+  "text_scale": "normal",
   "language": "auto",
+  "appliance_notify": false,
+  "appliance_reminder_minutes": 0,
+  "power_save": {
+    "enabled": false,
+    "idle_minutes": 5,
+    "brightness": 0.15
+  },
   "daily_summary": {
     "enabled": false,
     "time": "21:30",
     "speak": false
-  }
+  },
+  "watchdog": {
+    "enabled": true,
+    "silent_minutes": 15
+  },
+  "memory_guard": {
+    "enabled": true,
+    "max_entities": 600,
+    "max_history_entities": 64
+  },
+  "widget": {
+    "enabled": true,
+    "privacy": true
+  },
+  "lock_screen_shortcuts": false
 }

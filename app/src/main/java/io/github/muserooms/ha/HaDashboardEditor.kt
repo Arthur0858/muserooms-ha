@@ -186,13 +186,81 @@ class HaDashboardEditor(private val initial: HaDashboardConfig) {
         return pushAndSet(current.copy(roomOrder = cleaned))
     }
 
-    // ---- Theme ----
+    // ---- Theme, text scale, night theme, notifications & power save ----
 
     fun setTheme(mode: String): Boolean {
         val normalized = mode.trim().lowercase()
         if (!HaTheme.isValid(normalized)) return false
         return pushAndSet(current.copy(theme = normalized))
     }
+
+    fun setTextScale(scale: String): Boolean {
+        val normalized = scale.trim().lowercase()
+        if (!HaTheme.isValidTextScale(normalized)) return false
+        return pushAndSet(current.copy(textScale = normalized))
+    }
+
+    fun setNightTheme(mode: String): Boolean {
+        val normalized = mode.trim().lowercase()
+        if (!HaTheme.isValidNightTheme(normalized)) return false
+        return pushAndSet(current.copy(nightTheme = normalized))
+    }
+
+    fun setApplianceNotify(enabled: Boolean): Boolean =
+        pushAndSet(current.copy(applianceNotify = enabled))
+
+    fun setApplianceReminderMinutes(minutes: Int): Boolean {
+        if (minutes !in HaApplianceReminder.MIN_MINUTES..HaApplianceReminder.MAX_MINUTES) return false
+        return pushAndSet(current.copy(applianceReminderMinutes = minutes))
+    }
+
+    fun setPowerSave(
+        enabled: Boolean,
+        idleMinutes: Int = current.powerSave.idleMinutes,
+        brightness: Float = current.powerSave.brightness,
+    ): Boolean {
+        if (idleMinutes !in HaPowerSave.MIN_IDLE_MINUTES..HaPowerSave.MAX_IDLE_MINUTES) return false
+        if (brightness.isNaN() || brightness < HaPowerSave.MIN_BRIGHTNESS || brightness > HaPowerSave.MAX_BRIGHTNESS) {
+            return false
+        }
+        val next = HaPowerSaveConfig(enabled = enabled, idleMinutes = idleMinutes, brightness = brightness)
+        return pushAndSet(current.copy(powerSave = next))
+    }
+
+    // ---- Watchdog, memory guard, widget & lock-screen shortcuts ----
+
+    fun setWatchdog(
+        enabled: Boolean,
+        silentMinutes: Int = current.watchdog.silentMinutes,
+    ): Boolean {
+        if (silentMinutes !in HaWatchdog.MIN_SILENT_MINUTES..HaWatchdog.MAX_SILENT_MINUTES) return false
+        return pushAndSet(current.copy(watchdog = HaWatchdogConfig(enabled = enabled, silentMinutes = silentMinutes)))
+    }
+
+    fun setMemoryGuard(
+        enabled: Boolean,
+        maxEntities: Int = current.memoryGuard.maxEntities,
+        maxHistoryEntities: Int = current.memoryGuard.maxHistoryEntities,
+    ): Boolean {
+        if (maxEntities !in HaMemoryGuard.MIN_MAX_ENTITIES..HaMemoryGuard.MAX_MAX_ENTITIES) return false
+        if (maxHistoryEntities !in HaMemoryGuard.MIN_MAX_HISTORY_ENTITIES..HaMemoryGuard.MAX_MAX_HISTORY_ENTITIES) {
+            return false
+        }
+        val next = HaMemoryGuardConfig(
+            enabled = enabled,
+            maxEntities = maxEntities,
+            maxHistoryEntities = maxHistoryEntities,
+        )
+        return pushAndSet(current.copy(memoryGuard = next))
+    }
+
+    fun setWidget(
+        enabled: Boolean,
+        privacy: Boolean = current.widget.privacy,
+    ): Boolean = pushAndSet(current.copy(widget = HaWidgetConfig(enabled = enabled, privacy = privacy)))
+
+    fun setLockScreenShortcuts(enabled: Boolean): Boolean =
+        pushAndSet(current.copy(lockScreenShortcuts = enabled))
 
     // ---- Trends & Daily summary ----
 
@@ -285,6 +353,32 @@ class HaDashboardEditor(private val initial: HaDashboardConfig) {
         if (!HaTheme.isValid(current.theme)) {
             issues += ERR_INVALID_THEME
         }
+        if (current.applianceReminderMinutes !in HaApplianceReminder.MIN_MINUTES..HaApplianceReminder.MAX_MINUTES) {
+            issues += ERR_INVALID_REMINDER_MINUTES
+        }
+        if (!HaTheme.isValidTextScale(current.textScale)) {
+            issues += ERR_INVALID_TEXT_SCALE
+        }
+        if (!HaTheme.isValidNightTheme(current.nightTheme)) {
+            issues += ERR_INVALID_NIGHT_THEME
+        }
+        val ps = current.powerSave
+        if (ps.idleMinutes !in HaPowerSave.MIN_IDLE_MINUTES..HaPowerSave.MAX_IDLE_MINUTES ||
+            ps.brightness.isNaN() ||
+            ps.brightness < HaPowerSave.MIN_BRIGHTNESS ||
+            ps.brightness > HaPowerSave.MAX_BRIGHTNESS
+        ) {
+            issues += ERR_INVALID_POWER_SAVE
+        }
+        if (current.watchdog.silentMinutes !in HaWatchdog.MIN_SILENT_MINUTES..HaWatchdog.MAX_SILENT_MINUTES) {
+            issues += ERR_INVALID_WATCHDOG
+        }
+        val mg = current.memoryGuard
+        if (mg.maxEntities !in HaMemoryGuard.MIN_MAX_ENTITIES..HaMemoryGuard.MAX_MAX_ENTITIES ||
+            mg.maxHistoryEntities !in HaMemoryGuard.MIN_MAX_HISTORY_ENTITIES..HaMemoryGuard.MAX_MAX_HISTORY_ENTITIES
+        ) {
+            issues += ERR_INVALID_MEMORY_GUARD
+        }
         return issues.toList()
     }
 
@@ -316,6 +410,12 @@ class HaDashboardEditor(private val initial: HaDashboardConfig) {
         const val ERR_DUPLICATE_APPLIANCE = "duplicate_appliance"
         const val ERR_INVALID_SUMMARY_TIME = "invalid_summary_time"
         const val ERR_INVALID_THEME = "invalid_theme"
+        const val ERR_INVALID_REMINDER_MINUTES = "invalid_reminder_minutes"
+        const val ERR_INVALID_TEXT_SCALE = "invalid_text_scale"
+        const val ERR_INVALID_NIGHT_THEME = "invalid_night_theme"
+        const val ERR_INVALID_POWER_SAVE = "invalid_power_save"
+        const val ERR_INVALID_WATCHDOG = "invalid_watchdog"
+        const val ERR_INVALID_MEMORY_GUARD = "invalid_memory_guard"
 
         fun isValidEntityId(id: String): Boolean {
             val dot = id.indexOf('.')

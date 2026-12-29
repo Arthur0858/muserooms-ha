@@ -4,7 +4,9 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Typeface
@@ -23,6 +25,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import io.github.muserooms.R
@@ -32,6 +35,7 @@ import java.io.File
 import java.time.ZoneId
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 /**
@@ -53,6 +57,7 @@ class HaOverlay(private val activity: Activity) {
 
     private var dashboard = HaDashboardConfig.EMPTY
     private var dashboardStamp = Long.MIN_VALUE
+    private var effectiveThemeMode: String = HaTheme.DARK_MODE
     private var palette: HaPalette = HaTheme.DARK
     private var uiContext: Context = activity
     /** Last known states by entity id, for button highlighting and toggle speech. */
@@ -63,13 +68,20 @@ class HaOverlay(private val activity: Activity) {
     private val corner = LinearLayout(activity)
     private val chip = TextView(activity)
     private val pill = TextView(activity)
+    private val dimScrim = View(activity)
     private val panel = object : FrameLayout(activity) {
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-            if (ev.actionMasked == MotionEvent.ACTION_DOWN) armAutoClose()
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                lastInteractionMs = System.currentTimeMillis()
+                armAutoClose()
+            }
             return super.dispatchTouchEvent(ev)
         }
     }
+    private var panelContent: LinearLayout? = null
     private val statusBar = TextView(activity)
+    private lateinit var reminderCard: LinearLayout
+    private lateinit var reminderBody: TextView
     private lateinit var summaryCard: LinearLayout
     private lateinit var summaryBody: TextView
     private lateinit var trendsContainer: LinearLayout
@@ -80,6 +92,9 @@ class HaOverlay(private val activity: Activity) {
     private val pollTick = object : Runnable {
         override fun run() {
             reloadDashboardIfChanged()
+            if (lastStates.isNotEmpty()) {
+                checkApplianceReminders(lastStates.values.toList(), dashboard)
+            }
             refreshStatus()
             scheduleNextPoll()
         }
@@ -108,6 +123,14 @@ class HaOverlay(private val activity: Activity) {
     private val stageTick = object : Runnable {
         override fun run() {
             updateCornerVisibility()
+            val nowMinute = System.currentTimeMillis() / 60_000L
+            if (nowMinute != lastReminderCheckMinute) {
+                lastReminderCheckMinute = nowMinute
+                if (lastStates.isNotEmpty() && dashboard.applianceReminderMinutes > 0) {
+                    checkApplianceReminders(lastStates.values.toList(), dashboard)
+                }
+                applyBurnInShift()
+            }
             main.postDelayed(this, 1000)
         }
     }
@@ -116,12 +139,55 @@ class HaOverlay(private val activity: Activity) {
     }
     private val reloadListener: () -> Unit = { main.post { reloadDashboard(force = true) } }
     private val alerts = HaApplianceAlertTracker()
+    private var reminder = HaApplianceReminder(0)
+    private val activeReminders = LinkedHashMap<String, String>()
+    private var lastReminderCheckMinute = -1L
     private val backoff = HaReconnectBackoff(baseMs = POLL_MS, maxMs = POLL_MS)
     private var wsClient: HaWsClient? = null
     private var realtimeConnected = false
     private val wsBackoff = HaReconnectBackoff()
     private val wsReconnectTick = Runnable {
+        wsReconnectScheduled = false
         if (resumed && polling) startRealtime()
+    }
+    private val watchdog = HaWatchdog()
+    private val uiCoalescer = HaUiCoalescer()
+    private var wsAuthInvalid = false
+    private var wsConnectingSinceMs = 0L
+    private var wsConnectedAtMs = 0L
+    private var wsReconnectScheduled = false
+    private var lastAnyWsEventAtMs = 0L
+    private var statusStartedAtMs = 0L
+    private var statusGeneration = 0L
+    private val ioRefreshActive = AtomicInteger(0)
+    private var memoryTrimCount = 0
+    private var uiRedrawScheduled = false
+    private var lastWidgetSnapshot: HaWidgetSnapshot? = null
+    private var lastWidgetPushAtMs = 0L
+    private val watchdogTick = object : Runnable {
+        override fun run() {
+            runWatchdogTick()
+            if (resumed) {
+                main.postDelayed(this, HaWatchdog.TICK_INTERVAL_MS)
+            }
+        }
+    }
+    private val uiRedrawTick = Runnable {
+        uiRedrawScheduled = false
+        flushUiRedraw(force = true)
+    }
+    private val memoryCallbacks = object : ComponentCallbacks2 {
+        override fun onTrimMemory(level: Int) {
+            if (HaMemoryGuard.shouldTrimForLevel(level)) {
+                main.post { performAggressiveTrim() }
+            }
+        }
+
+        override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+        override fun onLowMemory() {
+            main.post { performAggressiveTrim() }
+        }
     }
     private var lastSuccessAtMs = 0L
     private var lastCacheSavedAtMs = 0L
@@ -143,30 +209,53 @@ class HaOverlay(private val activity: Activity) {
     private var guardInFlight = false
     private var shiftStep = 0
     private var lastShiftMinute = -1L
+    private var lastBurnInKey = ""
+    private var powerSaveActive = false
+    private var lastInteractionMs = System.currentTimeMillis()
+    private var trendsDirtyWhilePowerSave = false
     private var lastAppliedBrightness: Float = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     private var wizardOffered = false
 
     init {
         dashboard = HaDashboardConfig.load(activity)
         dashboardStamp = stamp()
+        effectiveThemeMode = resolveEffectiveThemeMode(dashboard)
         palette = resolvePalette(dashboard)
         uiContext = resolveUiContext(dashboard)
+        reminder = HaApplianceReminder(dashboard.applianceReminderMinutes)
         buildCorner()
         buildPanel()
+        dimScrim.apply {
+            setBackgroundColor(0xB8000000.toInt())
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            setOnTouchListener { _, ev ->
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                    wakeFromPowerSave()
+                }
+                true
+            }
+        }
         root.addView(corner, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
             marginEnd = dp(10); bottomMargin = dp(8)
         })
         root.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.addView(dimScrim, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         val content = activity.findViewById<ViewGroup>(android.R.id.content)
         content.addView(root, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         config.registerListener(prefsListener)
         HaDashboardReload.register(reloadListener)
+        activity.registerComponentCallbacks(memoryCallbacks)
+        HaHealthMonitor.reconnectHandler = { main.post { manualReconnect() } }
         if (dashboard.offlineCache) {
             loadCacheIfEmpty()
         } else {
             deleteCacheAsync()
         }
         loadHistoryAndLogAsync()
+        syncQuickAccessAndWidget(urgent = true)
+        publishHealthSnapshot()
         onConfigChanged()
     }
 
@@ -180,24 +269,67 @@ class HaOverlay(private val activity: Activity) {
         }
         main.removeCallbacks(stageTick)
         main.post(stageTick)
+        main.removeCallbacks(watchdogTick)
+        main.postDelayed(watchdogTick, HaWatchdog.TICK_INTERVAL_MS)
         updatePolling()
         applyBurnInShift()
+        handleQuickIntent(activity.intent)
     }
 
     fun onPause() {
         resumed = false
         main.removeCallbacks(stageTick)
+        main.removeCallbacks(watchdogTick)
+        main.removeCallbacks(uiRedrawTick)
+        uiRedrawScheduled = false
         stopPolling()
+        powerSaveActive = false
+        dimScrim.visibility = View.GONE
+        applyWindowBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
     }
 
     fun onDestroy() {
         stopRealtime()
         config.unregisterListener(prefsListener)
         HaDashboardReload.unregister(reloadListener)
+        HaHealthMonitor.reconnectHandler = null
+        try {
+            activity.unregisterComponentCallbacks(memoryCallbacks)
+        } catch (e: Exception) {
+            Log.w(TAG, "unregisterComponentCallbacks failed: ${e.javaClass.simpleName}")
+        }
         main.removeCallbacksAndMessages(null)
+        applyWindowBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
         voice?.shutdown()
         voice = null
         io.shutdownNow()
+    }
+
+    /** Handles quick-access intents from home widget, lock-screen notification, or launcher shortcuts. */
+    fun handleQuickIntent(intent: Intent?) {
+        val action = HaQuickAccess.consumeIntent(intent, dashboard) ?: return
+        when (action) {
+            is HaQuickAction.OpenPanel -> openPanel()
+            is HaQuickAction.ConfirmButton -> {
+                openPanel()
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    val b = action.button
+                    AlertDialog.Builder(activity)
+                        .setTitle(b.label)
+                        .setMessage(str(R.string.ha_confirm_run, b.label))
+                        .setPositiveButton(str(R.string.ha_confirm_ok)) { _, _ ->
+                            val btnView = buttons.getOrNull(action.index)
+                            if (btnView != null) {
+                                runButton(btnView, b)
+                            } else {
+                                runButtonHeadless(b)
+                            }
+                        }
+                        .setNegativeButton(str(R.string.ha_cancel), null)
+                        .show()
+                }
+            }
+        }
     }
 
     /** Back closes the HA panel first. Returns true when it did. */
@@ -223,11 +355,21 @@ class HaOverlay(private val activity: Activity) {
     private fun isSystemNight(): Boolean =
         (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
+    private fun currentMinuteOfDay(): Int {
+        val now = java.time.LocalTime.now()
+        return now.hour * 60 + now.minute
+    }
+
+    private fun resolveEffectiveThemeMode(cfg: HaDashboardConfig = dashboard): String =
+        HaTheme.effectiveMode(cfg.theme, cfg.nightTheme, cfg.quietHours, currentMinuteOfDay())
+
     private fun resolvePalette(cfg: HaDashboardConfig = dashboard): HaPalette =
-        HaTheme.resolve(cfg.theme, isSystemNight())
+        HaTheme.resolve(resolveEffectiveThemeMode(cfg), isSystemNight())
 
     private fun resolveUiContext(cfg: HaDashboardConfig = dashboard): Context =
         HaLocale.createLocalizedContext(activity, cfg.language)
+
+    private fun sp(baseSp: Float): Float = baseSp * HaTheme.textScaleMultiplier(dashboard.textScale)
 
     private fun str(resId: Int, vararg args: Any): String =
         if (args.isEmpty()) uiContext.getString(resId) else uiContext.getString(resId, *args)
@@ -238,19 +380,34 @@ class HaOverlay(private val activity: Activity) {
         dashboardStamp = s
         val before = dashboard
         dashboard = HaDashboardConfig.load(activity)
-        val nextPalette = resolvePalette(dashboard)
+        val nextMode = resolveEffectiveThemeMode(dashboard)
+        val nextPalette = HaTheme.resolve(nextMode, isSystemNight())
         val appearanceChanged = dashboard.theme != before.theme ||
+            dashboard.nightTheme != before.nightTheme ||
+            dashboard.textScale != before.textScale ||
+            nextMode != effectiveThemeMode ||
             nextPalette != palette ||
             dashboard.language != before.language
-        if (dashboard.appliances != before.appliances) alerts.reset()
+        if (dashboard.appliances != before.appliances) {
+            alerts.reset()
+            reminder.reset()
+            activeReminders.clear()
+        }
+        if (dashboard.applianceReminderMinutes != before.applianceReminderMinutes) {
+            reminder = HaApplianceReminder(dashboard.applianceReminderMinutes)
+            if (dashboard.applianceReminderMinutes <= 0) activeReminders.clear()
+        }
+        if (!dashboard.powerSave.enabled && powerSaveActive) {
+            wakeFromPowerSave()
+        }
         if (!dashboard.offlineCache) {
             deleteCacheAsync()
         } else if (lastStates.isEmpty()) {
             loadCacheIfEmpty()
         }
         HaDashboardReload.consumePending()
-        applyBurnInShift()
         if (appearanceChanged) {
+            effectiveThemeMode = nextMode
             palette = nextPalette
             uiContext = resolveUiContext(dashboard)
             applyCornerAppearance()
@@ -261,16 +418,22 @@ class HaOverlay(private val activity: Activity) {
         } else {
             buildButtons()
         }
+        applyBurnInShift()
         applyButtonStates()
+        renderReminderCard()
         renderTrendsSection(dashboard)
         updateCornerVisibility()
         if (panelOpen && dashboard.buttons.isEmpty()) statusBar.text = str(R.string.ha_no_buttons)
+        wsAuthInvalid = false
+        watchdog.reset()
         wsBackoff.reset()
         stopRealtime()
+        syncQuickAccessAndWidget(urgent = true)
         if (resumed && config.hasToken) {
             startRealtime()
         }
         if (config.hasToken) refreshStatus()
+        publishHealthSnapshot()
     }
 
     // ---- views ----
@@ -285,7 +448,7 @@ class HaOverlay(private val activity: Activity) {
 
     private fun text(value: String, sizeSp: Float, bold: Boolean = false) = TextView(activity).apply {
         text = value
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(sizeSp))
         setTextColor(palette.text)
         if (bold) typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER
@@ -296,29 +459,39 @@ class HaOverlay(private val activity: Activity) {
         corner.orientation = LinearLayout.HORIZONTAL
         corner.gravity = Gravity.CENTER_VERTICAL
         chip.apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(10), 0, dp(10), 0)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
             maxLines = 1
             maxWidth = dp(520)
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
+            setOnLongClickListener {
+                openHealthDialog()
+                true
+            }
         }
         pill.apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(dp(12), 0, dp(12), 0)
-            setOnClickListener { openPanel() }
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            setOnClickListener {
+                lastInteractionMs = System.currentTimeMillis()
+                openPanel()
+            }
         }
         applyCornerAppearance()
-        corner.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, dp(28)).apply { marginEnd = dp(6) })
-        corner.addView(pill, LinearLayout.LayoutParams(WRAP_CONTENT, dp(32)))
+        corner.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(6) })
+        corner.addView(pill, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
     }
 
     private fun applyCornerAppearance() {
+        val mult = HaTheme.textScaleMultiplier(dashboard.textScale)
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * mult)
+        chip.minHeight = dp((28 * mult).roundToInt())
         chip.setTextColor(HaTheme.textOn(palette.chipBg, palette))
         chip.background = rounded(palette.chipBg, 14f)
+        pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * mult)
+        pill.minHeight = dp((32 * mult).roundToInt())
         pill.text = "⌂ " + str(R.string.ha_panel_title)
         pill.setTextColor(HaTheme.textOn(palette.idle, palette))
         pill.background = rounded(
@@ -337,35 +510,91 @@ class HaOverlay(private val activity: Activity) {
 
         val subtleFill = HaTheme.withAlpha(palette.text, 0x1F)
         val subtleStroke = HaTheme.withAlpha(palette.text, 0x33)
+        val scaled = HaTheme.normalizeTextScale(dashboard.textScale) != HaTheme.TEXT_SCALE_NORMAL
+        val mult = HaTheme.textScaleMultiplier(dashboard.textScale)
 
         val column = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(10))
         }
+        panelContent = column
         val top = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(text(str(R.string.ha_panel_title), 18f, true), LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT).apply { marginEnd = dp(12) })
+        top.addView(text(str(R.string.ha_panel_title), 18f, true), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(12) })
         statusBar.apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13f))
             setTextColor(palette.textMuted)
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            maxLines = 1
+            maxLines = if (scaled) 2 else 1
             ellipsize = TextUtils.TruncateAt.END
+            setOnLongClickListener {
+                openHealthDialog()
+                true
+            }
         }
         (statusBar.parent as? ViewGroup)?.removeView(statusBar)
-        top.addView(statusBar, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        top.addView(statusBar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val widgetBtn = text(str(R.string.ha_widget_pin_btn), 13f, true).apply {
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            minHeight = dp((34 * mult).roundToInt())
+            background = rounded(subtleFill, 16f, subtleStroke)
+            setOnClickListener { requestPinWidget() }
+        }
+        top.addView(widgetBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
         val summaryBtn = text(str(R.string.ha_daily_summary_btn), 13f, true).apply {
-            setPadding(dp(12), 0, dp(12), 0)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            minHeight = dp((34 * mult).roundToInt())
             background = rounded(subtleFill, 16f, subtleStroke)
             setOnClickListener { toggleSummaryCard() }
         }
-        top.addView(summaryBtn, LinearLayout.LayoutParams(WRAP_CONTENT, dp(34)).apply { marginStart = dp(8) })
+        top.addView(summaryBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
         val back = text(str(R.string.ha_back_to_standby), 15f, true).apply {
-            setPadding(dp(16), 0, dp(16), 0)
+            setPadding(dp(16), dp(6), dp(16), dp(6))
+            minHeight = dp((36 * mult).roundToInt())
             background = rounded(subtleFill, 18f, subtleStroke)
             setOnClickListener { closePanel() }
         }
-        top.addView(back, LinearLayout.LayoutParams(WRAP_CONTENT, dp(36)).apply { marginStart = dp(8) })
-        column.addView(top, LinearLayout.LayoutParams(MATCH_PARENT, dp(40)))
+        top.addView(back, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
+        column.addView(top, LinearLayout.LayoutParams(MATCH_PARENT, if (scaled) WRAP_CONTENT else dp(40)))
+
+        val bodyHost = if (scaled) {
+            LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        } else {
+            column
+        }
+
+        reminderCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(palette.active, 12f, palette.activeStroke)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            visibility = View.GONE
+        }
+        val reminderHeader = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val reminderTextColor = HaTheme.textOn(palette.active, palette)
+        reminderHeader.addView(
+            text(str(R.string.ha_reminder_title), 14f, true).apply {
+                setTextColor(reminderTextColor)
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f),
+        )
+        val reminderClose = text("✕", 14f, true).apply {
+            setTextColor(reminderTextColor)
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            background = rounded(HaTheme.withAlpha(reminderTextColor, 0x22), 10f)
+            setOnClickListener { dismissReminderCard() }
+        }
+        reminderHeader.addView(reminderClose, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        reminderBody = TextView(activity).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13f))
+            setTextColor(reminderTextColor)
+            setPadding(0, dp(4), 0, 0)
+        }
+        reminderCard.addView(reminderHeader, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        reminderCard.addView(reminderBody, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        bodyHost.addView(reminderCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
 
         summaryCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -393,27 +622,37 @@ class HaOverlay(private val activity: Activity) {
         }
         summaryHeader.addView(summaryClose, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         summaryBody = TextView(activity).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12.5f))
             setTextColor(summaryTextColor)
             setPadding(0, dp(4), 0, 0)
         }
         summaryCard.addView(summaryHeader, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         summaryCard.addView(summaryBody, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        column.addView(summaryCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+        bodyHost.addView(summaryCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
 
         trendsContainer = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        column.addView(trendsContainer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+        bodyHost.addView(trendsContainer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
 
         grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(4) })
+        if (scaled) {
+            bodyHost.addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+            val scroll = ScrollView(activity).apply {
+                isFillViewport = true
+                addView(bodyHost, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
+            column.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(4) })
+        } else {
+            column.addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(4) })
+        }
         panel.addView(column, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         buildButtons()
+        renderReminderCard()
     }
 
-    /** Lays the configured buttons out: 1 column for up to 3 buttons, 2 up to 8, otherwise 3. */
+    /** Lays the configured buttons out; reduces columns and enforces taller touch targets in large-text modes. */
     private fun buildButtons() {
         grid.removeAllViews()
         buttons.clear()
@@ -424,20 +663,18 @@ class HaOverlay(private val activity: Activity) {
                 LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             return
         }
-        val cols = when {
-            list.size <= 3 -> 1
-            list.size <= 8 -> 2
-            else -> 3
-        }
+        val scaled = HaTheme.normalizeTextScale(dashboard.textScale) != HaTheme.TEXT_SCALE_NORMAL
+        val cols = HaTheme.buttonColumns(list.size, dashboard.textScale)
         val rows = (list.size + cols - 1) / cols
-        val size = if (rows <= 3) 22f else 18f
+        val baseSize = if (rows <= 3) 22f else 18f
+        val minH = dp(HaTheme.minButtonHeightDp(dashboard.textScale))
         val idleStroke = HaTheme.withAlpha(palette.text, 0x33)
         val idleText = HaTheme.textOn(palette.idle, palette)
         for (r in 0 until rows) {
             val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             for (c in 0 until cols) {
                 val i = r * cols + c
-                val lp = LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply {
+                val lp = LinearLayout.LayoutParams(0, if (scaled) WRAP_CONTENT else MATCH_PARENT, 1f).apply {
                     if (c > 0) marginStart = dp(6)
                     if (c < cols - 1) marginEnd = dp(6)
                 }
@@ -446,9 +683,15 @@ class HaOverlay(private val activity: Activity) {
                     continue
                 }
                 val b = list[i]
-                val btn = text(b.label, size, true).apply {
+                val btn = text(b.label, baseSize, true).apply {
                     setTextColor(idleText)
                     background = rounded(palette.idle, 14f, idleStroke)
+                    minimumHeight = minH
+                    if (scaled) {
+                        isSingleLine = false
+                        maxLines = 3
+                        setPadding(dp(10), dp(8), dp(10), dp(8))
+                    }
                     setOnClickListener { onButtonClick(this, b) }
                     setOnLongClickListener {
                         showButtonDetails(b)
@@ -458,17 +701,31 @@ class HaOverlay(private val activity: Activity) {
                 buttons += btn
                 row.addView(btn, lp)
             }
-            grid.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(5) })
+            val rowLp = if (scaled) {
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) }
+            } else {
+                LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(5) }
+            }
+            grid.addView(row, rowLp)
         }
     }
 
-    /** Highlights buttons whose tracked entity is active (see [HaButtonState.isActive]). */
+    /** Highlights buttons whose tracked entity is active (see [HaButtonState.isActive]) and updates accessibility labels. */
     private fun applyButtonStates() {
         val idleStroke = HaTheme.withAlpha(palette.text, 0x33)
         val idleText = HaTheme.textOn(palette.idle, palette)
         val activeText = HaTheme.textOn(palette.active, palette)
+        val accessible = HaTheme.isAccessibleMode(effectiveThemeMode, dashboard.textScale)
         dashboard.buttons.forEachIndexed { i, b ->
             val btn = buttons.getOrNull(i) ?: return@forEachIndexed
+            if (accessible) {
+                val trackedId = HaButtonState.trackedEntityId(b)
+                val raw = lastStates[trackedId]?.state?.trim().orEmpty()
+                val stateText = if (raw.isEmpty()) "" else HaStatus.stateLabel(raw, dashboard)
+                btn.contentDescription = HaTheme.buttonContentDescription(b.label, stateText)
+            } else {
+                btn.contentDescription = b.label
+            }
             if (btn in flashing) return@forEachIndexed
             val active = HaButtonState.isActive(b, lastStates)
             if (active) {
@@ -484,6 +741,8 @@ class HaOverlay(private val activity: Activity) {
     // ---- behaviour ----
 
     private fun onConfigChanged() {
+        wsAuthInvalid = false
+        watchdog.reset()
         wsBackoff.reset()
         stopRealtime()
         if (!config.hasToken) {
@@ -494,24 +753,89 @@ class HaOverlay(private val activity: Activity) {
         }
         if (panelOpen) refreshStatus()
         updatePolling()
+        publishHealthSnapshot()
+    }
+
+    private fun syncDynamicThemeIfNeeded() {
+        val nextMode = resolveEffectiveThemeMode(dashboard)
+        val nextPalette = HaTheme.resolve(nextMode, isSystemNight())
+        if (nextMode != effectiveThemeMode || nextPalette != palette) {
+            effectiveThemeMode = nextMode
+            palette = nextPalette
+            applyCornerAppearance()
+            val wasOpen = panelOpen
+            panel.removeAllViews()
+            buildPanel()
+            if (wasOpen) panel.visibility = View.VISIBLE
+            applyButtonStates()
+            renderReminderCard()
+            if (!powerSaveActive || panelOpen) {
+                renderTrendsSection(dashboard)
+            } else {
+                trendsDirtyWhilePowerSave = true
+            }
+        }
+    }
+
+    private fun wakeFromPowerSave() {
+        lastInteractionMs = System.currentTimeMillis()
+        val wasPowerSave = powerSaveActive
+        powerSaveActive = false
+        dimScrim.visibility = View.GONE
+        if (wasPowerSave && trendsDirtyWhilePowerSave) {
+            trendsDirtyWhilePowerSave = false
+            renderTrendsSection(dashboard)
+        }
+        updateCornerVisibility()
+        applyBurnInShift()
     }
 
     private fun applyNightMode(): HaNightState {
-        val now = java.time.LocalTime.now()
-        val resolved = HaNightMode.resolve(dashboard.nightMode, dashboard.quietHours, now.hour * 60 + now.minute)
+        syncDynamicThemeIfNeeded()
+        val minuteOfDay = currentMinuteOfDay()
+        val resolved = HaNightMode.resolve(dashboard.nightMode, dashboard.quietHours, minuteOfDay)
         val effective = if (panelOpen) {
             HaNightState(active = false, stripAlpha = 1f, stripVisible = true, windowBrightness = null)
         } else {
             resolved
         }
-        if (corner.alpha != effective.stripAlpha) {
-            corner.alpha = effective.stripAlpha
-        }
-        val targetBrightness = if (effective.active && effective.windowBrightness != null) {
-            effective.windowBrightness
+        val wantPowerSave = if (dashboard.powerSave.enabled && !panelOpen) {
+            val (batPct, charging) = HaPowerSave.readBattery(activity)
+            HaPowerSave.shouldEnterPowerSave(
+                cfg = dashboard.powerSave,
+                nowMs = System.currentTimeMillis(),
+                lastInteractionMs = lastInteractionMs,
+                quietHours = dashboard.quietHours,
+                minuteOfDay = minuteOfDay,
+                panelOpen = panelOpen,
+                batteryPercent = batPct,
+                charging = charging,
+            )
         } else {
-            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            false
         }
+        if (wantPowerSave != powerSaveActive) {
+            powerSaveActive = wantPowerSave
+            if (!powerSaveActive && trendsDirtyWhilePowerSave) {
+                trendsDirtyWhilePowerSave = false
+                renderTrendsSection(dashboard)
+            }
+        }
+        val showScrim = powerSaveActive && !panelOpen && !covered
+        dimScrim.visibility = if (showScrim) View.VISIBLE else View.GONE
+        if (showScrim) dimScrim.bringToFront()
+
+        val targetAlpha = if (effectiveThemeMode == HaTheme.HIGH_CONTRAST_MODE) 1f else effective.stripAlpha
+        if (corner.alpha != targetAlpha) {
+            corner.alpha = targetAlpha
+        }
+        val targetBrightness = HaPowerSave.resolveBrightness(
+            interacting = panelOpen,
+            powerSaveActive = showScrim,
+            powerSaveBrightness = dashboard.powerSave.brightness,
+            nightModeActive = effective.active,
+            nightModeBrightness = effective.windowBrightness,
+        )
         applyWindowBrightness(targetBrightness)
         return effective
     }
@@ -535,6 +859,9 @@ class HaOverlay(private val activity: Activity) {
     }
 
     fun openPanel() {
+        lastInteractionMs = System.currentTimeMillis()
+        powerSaveActive = false
+        dimScrim.visibility = View.GONE
         reloadDashboardIfChanged(force = HaDashboardReload.consumePending())
         panel.visibility = View.VISIBLE
         panel.bringToFront()
@@ -579,7 +906,11 @@ class HaOverlay(private val activity: Activity) {
                     .show()
             }
         }
-        renderTrendsSection(dashboard)
+        if (lastStates.isNotEmpty()) {
+            flushUiRedraw(force = true)
+        } else {
+            renderTrendsSection(dashboard)
+        }
         if (summaryPendingShow) {
             summaryPendingShow = false
             showSummaryCard(dashboard)
@@ -632,7 +963,8 @@ class HaOverlay(private val activity: Activity) {
 
     private fun startRealtime() {
         main.removeCallbacks(wsReconnectTick)
-        if (!resumed || !config.hasToken) {
+        wsReconnectScheduled = false
+        if (!resumed || !config.hasToken || wsAuthInvalid) {
             stopRealtime()
             return
         }
@@ -644,6 +976,7 @@ class HaOverlay(private val activity: Activity) {
         if (wsClient != null) return
         val wsUrl = HaWsCodec.wsUrl(baseUrl) ?: return
         val token = config.token
+        wsConnectingSinceMs = System.currentTimeMillis()
         lateinit var client: HaWsClient
         client = HaWsClient(
             wsUrl = wsUrl,
@@ -653,22 +986,35 @@ class HaOverlay(private val activity: Activity) {
                     main.post {
                         if (activity.isFinishing || activity.isDestroyed || wsClient !== client) return@post
                         realtimeConnected = true
+                        wsConnectingSinceMs = 0L
+                        wsConnectedAtMs = System.currentTimeMillis()
+                        wsAuthInvalid = false
                         HaRealtimeStatus.connected = true
                         wsBackoff.onSuccess()
                         scheduleNextPoll()
                         refreshStatus()
+                        publishHealthSnapshot()
                     }
                 }
 
                 override fun onEvent(entity: HaEntity?, entityId: String) {
                     main.post {
                         if (activity.isFinishing || activity.isDestroyed || wsClient !== client) return@post
+                        val nowMs = System.currentTimeMillis()
                         HaRealtimeStatus.connected = true
-                        HaRealtimeStatus.lastEventAtMs = System.currentTimeMillis()
+                        HaRealtimeStatus.lastEventAtMs = nowMs
+                        lastAnyWsEventAtMs = nowMs
+                        watchdog.onWsEvent(nowMs)
                         if (!HaStateMerge.isRelevant(entityId, dashboard)) return@post
                         lastStates = HaStateMerge.apply(lastStates, entityId, entity)
+                        if (dashboard.memoryGuard.enabled &&
+                            HaMemoryGuard.shouldTrimRealtime(lastStates.size, dashboard.memoryGuard)
+                        ) {
+                            lastStates = HaMemoryGuard.trimStates(lastStates, dashboard)
+                            memoryTrimCount++
+                        }
                         if (entity != null && (HaStatus.isTemperature(entity) || HaStatus.isHumidity(entity))) {
-                            climateHistory.addState(entity, System.currentTimeMillis())
+                            climateHistory.addState(entity, nowMs)
                         }
                         onStatesUpdated(fromRealtime = true)
                     }
@@ -679,7 +1025,12 @@ class HaOverlay(private val activity: Activity) {
                         if (activity.isFinishing || activity.isDestroyed || wsClient !== client) return@post
                         wsClient = null
                         realtimeConnected = false
+                        wsConnectingSinceMs = 0L
+                        wsConnectedAtMs = 0L
                         HaRealtimeStatus.connected = false
+                        if (reason.trim().equals("auth_invalid", ignoreCase = true)) {
+                            wsAuthInvalid = true
+                        }
                         if (lastStates.isNotEmpty() && lastErrorText.isEmpty()) {
                             val line = HaStatus.line(lastStates.values.toList(), dashboard, HaTexts.sensorOffline(uiContext))
                             renderStatusDisplay(line, dashboard, cachedAge = null)
@@ -690,86 +1041,120 @@ class HaOverlay(private val activity: Activity) {
                             val delayMs = wsBackoff.nextDelayMs()
                             if (resumed && polling) {
                                 main.removeCallbacks(wsReconnectTick)
+                                wsReconnectScheduled = true
                                 main.postDelayed(wsReconnectTick, delayMs)
                             }
                         }
+                        publishHealthSnapshot()
                     }
                 }
             },
         )
         wsClient = client
         client.start()
+        publishHealthSnapshot()
     }
 
     private fun stopRealtime() {
         main.removeCallbacks(wsReconnectTick)
+        wsReconnectScheduled = false
         val client = wsClient
         wsClient = null
         realtimeConnected = false
+        wsConnectingSinceMs = 0L
+        wsConnectedAtMs = 0L
         HaRealtimeStatus.connected = false
         client?.stop()
     }
 
     private fun refreshStatus(after: (() -> Unit)? = null) {
         if (!config.hasToken || statusInFlight || io.isShutdown) { after?.invoke(); return }
+        if (ioRefreshActive.get() >= 2) {
+            Log.w(TAG, "Skipping HA refresh: previous IO request still blocked")
+            after?.invoke()
+            return
+        }
         val base = config.url
         val token = config.token
         val cfg = dashboard
         val offlineLabel = HaTexts.sensorOffline(uiContext)
         statusInFlight = true
+        statusStartedAtMs = System.currentTimeMillis()
+        statusGeneration++
+        val gen = statusGeneration
+        ioRefreshActive.incrementAndGet()
         io.execute {
-            val res = HaApi.getStates(base, token)
-            val states = if (res.ok) HaApi.parseStates(res.body) else emptyList()
-            val line = if (res.ok) HaStatus.line(states, cfg, offlineLabel) else ""
-            main.post {
-                statusInFlight = false
-                if (activity.isFinishing || activity.isDestroyed) {
-                    after?.invoke()
-                    return@post
+            try {
+                val res = HaApi.getStates(base, token)
+                val rawStates = if (res.ok) HaApi.parseStates(res.body) else emptyList()
+                val stateMap = rawStates.associateBy { it.entityId }
+                val trimmed = if (res.ok && cfg.memoryGuard.enabled && stateMap.size > cfg.memoryGuard.maxEntities) {
+                    HaMemoryGuard.trimStates(stateMap, cfg) to true
+                } else {
+                    stateMap to false
                 }
-                val transient = !res.ok && HaErrorClassifier.isTransient(res.message)
-                if (res.ok) backoff.onSuccess() else backoff.onFailure(transient)
-                val delayMs = scheduleNextPoll()
-                if (!res.ok) {
-                    lastErrorText = HaTexts.message(uiContext, res)
-                    lastErrorTransient = transient
-                    nextRetryAtMs = if (transient) System.currentTimeMillis() + delayMs else 0L
-                    if (panelOpen) {
-                        updateDisconnectDisplay()
-                        if (transient) startCountdown() else main.removeCallbacks(countdownTick)
+                val finalStates = trimmed.first.values.toList()
+                val line = if (res.ok) HaStatus.line(finalStates, cfg, offlineLabel) else ""
+                main.post {
+                    if (gen != statusGeneration) {
+                        after?.invoke()
+                        return@post
                     }
-                    if (lastStates.isNotEmpty()) {
-                        val refTimeMs = HaRealtimePolicy.cacheReferenceTimeMs(lastSuccessAtMs, cachedSavedAtMs)
-                        val age = if (refTimeMs > 0L) {
-                            HaStateCache.ageLabel(System.currentTimeMillis(), refTimeMs, isZhLocale())
-                        } else {
-                            null
-                        }
-                        val cachedLine = HaStatus.line(lastStates.values.toList(), cfg, offlineLabel)
-                        val guardLine = formatBatteryGuardStatus(cfg.batteryGuard, lastStates)
-                        val baseLine = listOfNotNull(cachedLine.takeIf { it.isNotEmpty() }, guardLine).joinToString(" ｜ ")
-                        val chipText = if (baseLine.isEmpty()) {
-                            ""
-                        } else {
-                            HaLiveLabel.decorate(
-                                line = baseLine,
-                                live = false,
-                                cachedAge = age,
-                                livePrefix = str(R.string.ha_realtime_live),
-                                cachePrefixFormat = str(R.string.ha_offline_cache_prefix),
-                            )
-                        }
-                        chip.text = chipText
-                        chip.visibility = if (chipText.isEmpty()) View.GONE else View.VISIBLE
-                    } else {
-                        chip.visibility = View.GONE
+                    statusInFlight = false
+                    statusStartedAtMs = 0L
+                    if (activity.isFinishing || activity.isDestroyed) {
+                        after?.invoke()
+                        return@post
                     }
+                    val transient = !res.ok && HaErrorClassifier.isTransient(res.message)
+                    if (res.ok) backoff.onSuccess() else backoff.onFailure(transient)
+                    val delayMs = scheduleNextPoll()
+                    if (!res.ok) {
+                        lastErrorText = HaTexts.message(uiContext, res)
+                        lastErrorTransient = transient
+                        nextRetryAtMs = if (transient) System.currentTimeMillis() + delayMs else 0L
+                        if (panelOpen) {
+                            updateDisconnectDisplay()
+                            if (transient) startCountdown() else main.removeCallbacks(countdownTick)
+                        }
+                        if (lastStates.isNotEmpty()) {
+                            val refTimeMs = HaRealtimePolicy.cacheReferenceTimeMs(lastSuccessAtMs, cachedSavedAtMs)
+                            val age = if (refTimeMs > 0L) {
+                                HaStateCache.ageLabel(System.currentTimeMillis(), refTimeMs, isZhLocale())
+                            } else {
+                                null
+                            }
+                            val cachedLine = HaStatus.line(lastStates.values.toList(), cfg, offlineLabel)
+                            val guardLine = formatBatteryGuardStatus(cfg.batteryGuard, lastStates)
+                            val baseLine = listOfNotNull(cachedLine.takeIf { it.isNotEmpty() }, guardLine).joinToString(" ｜ ")
+                            val chipText = if (baseLine.isEmpty()) {
+                                ""
+                            } else {
+                                HaLiveLabel.decorate(
+                                    line = baseLine,
+                                    live = false,
+                                    cachedAge = age,
+                                    livePrefix = str(R.string.ha_realtime_live),
+                                    cachePrefixFormat = str(R.string.ha_offline_cache_prefix),
+                                )
+                            }
+                            chip.text = chipText
+                            chip.visibility = if (chipText.isEmpty()) View.GONE else View.VISIBLE
+                        } else {
+                            chip.visibility = View.GONE
+                        }
+                        updateWidgetSnapshot(connected = false, cfg = cfg, urgent = false)
+                        publishHealthSnapshot()
+                        after?.invoke()
+                        return@post
+                    }
+                    if (trimmed.second) memoryTrimCount++
+                    lastStates = trimmed.first
+                    onStatesUpdated(fromRealtime = false, precomputedStatusLine = line, cfg = cfg)
                     after?.invoke()
-                    return@post
                 }
-                lastStates = states.associateBy { it.entityId }
-                onStatesUpdated(fromRealtime = false, precomputedStatusLine = line, cfg = cfg)
-                after?.invoke()
+            } finally {
+                ioRefreshActive.decrementAndGet()
             }
         }
     }
@@ -795,6 +1180,50 @@ class HaOverlay(private val activity: Activity) {
                 }
             }
         }
+
+        val finishedEvents = announceFinished(stateList, cfg)
+        checkApplianceReminders(stateList, cfg)
+        checkDailySummary(cfg)
+        maybeSaveCache(cfg)
+        maybeSaveHistory(nowMs)
+        maybeBackfillHistory(cfg, stateList, nowMs)
+        updateWidgetSnapshot(connected = true, cfg = cfg, urgent = finishedEvents)
+
+        if (cfg.batteryGuard.active && (!fromRealtime || HaGuardThrottle.shouldRun(lastGuardRunAtMs, nowMs))) {
+            lastGuardRunAtMs = nowMs
+            runBatteryGuard(config.url, config.token, cfg, lastStates)
+        }
+
+        if (!fromRealtime) {
+            main.removeCallbacks(uiRedrawTick)
+            uiRedrawScheduled = false
+            flushUiRedraw(force = true, cfg = cfg)
+        } else {
+            val delayMs = uiCoalescer.delayForNextDraw(
+                nowMs = nowMs,
+                panelOpen = panelOpen,
+                powerSaveActive = powerSaveActive,
+            )
+            if (delayMs <= 0L) {
+                main.removeCallbacks(uiRedrawTick)
+                uiRedrawScheduled = false
+                flushUiRedraw(force = true, cfg = cfg)
+            } else {
+                uiCoalescer.markPending()
+                if (!uiRedrawScheduled) {
+                    uiRedrawScheduled = true
+                    main.postDelayed(uiRedrawTick, delayMs)
+                }
+            }
+        }
+        publishHealthSnapshot()
+    }
+
+    private fun flushUiRedraw(force: Boolean, cfg: HaDashboardConfig = dashboard) {
+        if (!force && !uiCoalescer.pending) return
+        val nowMs = System.currentTimeMillis()
+        uiCoalescer.markDrawn(nowMs)
+        val stateList = lastStates.values.toList()
         val statusLine = HaStatus.lineWithTrends(
             states = stateList,
             config = cfg,
@@ -802,22 +1231,11 @@ class HaOverlay(private val activity: Activity) {
             history = climateHistory,
             nowMs = nowMs,
         )
-
         applyButtonStates()
         renderStatusDisplay(statusLine, cfg, cachedAge = null)
         renderTrendsSection(cfg)
-        announceFinished(stateList, cfg)
-        checkDailySummary(cfg)
         applyBurnInShift()
         updateCornerVisibility()
-        maybeSaveCache(cfg)
-        maybeSaveHistory(nowMs)
-        maybeBackfillHistory(cfg, stateList, nowMs)
-
-        if (cfg.batteryGuard.active && (!fromRealtime || HaGuardThrottle.shouldRun(lastGuardRunAtMs, nowMs))) {
-            lastGuardRunAtMs = nowMs
-            runBatteryGuard(config.url, config.token, cfg, lastStates)
-        }
     }
 
     private fun renderStatusDisplay(
@@ -1012,6 +1430,11 @@ class HaOverlay(private val activity: Activity) {
     }
 
     private fun renderTrendsSection(cfg: HaDashboardConfig) {
+        if (!panelOpen || powerSaveActive) {
+            trendsDirtyWhilePowerSave = true
+            return
+        }
+        trendsDirtyWhilePowerSave = false
         trendsContainer.removeAllViews()
         if (!cfg.trends || lastStates.isEmpty()) {
             trendsContainer.visibility = View.GONE
@@ -1024,6 +1447,8 @@ class HaOverlay(private val activity: Activity) {
             return
         }
         trendsContainer.visibility = View.VISIBLE
+        val mult = HaTheme.textScaleMultiplier(cfg.textScale)
+        val scaled = HaTheme.normalizeTextScale(cfg.textScale) != HaTheme.TEXT_SCALE_NORMAL
         for (room in rooms) {
             val tempSamples = room.tempEntity?.let { climateHistory.series(it.entityId, nowMs) }.orEmpty()
             val humSamples = room.humidityEntity?.let { climateHistory.series(it.entityId, nowMs) }.orEmpty()
@@ -1047,17 +1472,18 @@ class HaOverlay(private val activity: Activity) {
             }
             val labelView = TextView(activity).apply {
                 text = labelText
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * mult)
                 setTextColor(palette.text)
-                maxLines = 1
+                maxLines = if (scaled) 2 else 1
                 ellipsize = TextUtils.TruncateAt.END
             }
             val sparkView = HaSparklineView(activity).apply {
                 setPalette(palette)
+                setTextScale(mult)
                 setData(tempSamples, humSamples)
             }
             row.addView(labelView, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            row.addView(sparkView, LinearLayout.LayoutParams(dp(140), dp(40)).apply { marginStart = dp(8) })
+            row.addView(sparkView, LinearLayout.LayoutParams(dp((140 * mult).roundToInt()), dp((40 * mult).roundToInt())).apply { marginStart = dp(8) })
             trendsContainer.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(4) })
         }
     }
@@ -1088,6 +1514,10 @@ class HaOverlay(private val activity: Activity) {
         if (summaryDismissedDay == today) return
         if (!HaDailySummary.isDue(ds.time, lastSummaryShownDay, nowMs, zone)) return
         lastSummaryShownDay = today
+        val minuteOfDay = currentMinuteOfDay()
+        if (HaPowerSave.shouldWakeOnEvent(cfg.quietHours, minuteOfDay)) {
+            wakeFromPowerSave()
+        }
         val lines = buildSummaryLines(cfg, nowMs, zone)
         if (panelOpen) {
             showSummaryCardWithLines(lines)
@@ -1391,45 +1821,102 @@ class HaOverlay(private val activity: Activity) {
         }
     }
 
-    /** Speaks "[label][finished]" for appliances that just finished (see [HaApplianceAlertTracker]). */
-    private fun announceFinished(states: List<HaEntity>, cfg: HaDashboardConfig) {
-        val now = java.time.LocalTime.now()
-        val said = alerts.onPoll(states, cfg, config.ttsEnabled, now.hour * 60 + now.minute)
-        if (said.isEmpty()) return
+    /** Handles appliance completion: logs, posts local notifications (even if TTS off / quiet), wakes if non-quiet, and speaks when allowed. Returns true if any finish event fired. */
+    private fun announceFinished(states: List<HaEntity>, cfg: HaDashboardConfig): Boolean {
+        val minuteOfDay = currentMinuteOfDay()
+        val events = alerts.onPollEvents(states, cfg, config.ttsEnabled, minuteOfDay)
+        if (events.isEmpty()) return false
         val nowMs = System.currentTimeMillis()
         val zone = ZoneId.systemDefault()
-        for (phrase in said) {
-            val label = cfg.appliances.firstOrNull {
-                val l = it.label.trim()
-                l.isNotEmpty() && phrase.startsWith(l)
-            }?.label?.trim() ?: phrase
-            applianceLog.record(label, nowMs, zone)
+        for (ev in events) {
+            applianceLog.record(ev.label, nowMs, zone)
+            if (cfg.applianceNotify) {
+                HaNotifier.notifyFinished(activity, ev.label, nowMs, ev.quiet, cfg.language)
+            }
         }
         saveApplianceLogAsync()
-        val v = voice ?: HaVoice(activity).also { voice = it }
-        said.forEachIndexed { i, text ->
-            if (i == 0) v.speak(text) else main.postDelayed({ voice?.speak(text) }, 2500L * i)
+        if (events.any { !it.quiet } && HaPowerSave.shouldWakeOnEvent(cfg.quietHours, minuteOfDay)) {
+            wakeFromPowerSave()
+        }
+        val toSpeak = events.filter { it.shouldSpeak }.map { it.phrase }
+        if (toSpeak.isNotEmpty()) {
+            val v = voice ?: HaVoice(activity).also { voice = it }
+            toSpeak.forEachIndexed { i, text ->
+                if (i == 0) v.speak(text) else main.postDelayed({ voice?.speak(text) }, 2500L * i)
+            }
+        }
+        return true
+    }
+
+    private fun checkApplianceReminders(states: List<HaEntity>, cfg: HaDashboardConfig) {
+        if (cfg.applianceReminderMinutes <= 0) return
+        val nowMs = System.currentTimeMillis()
+        val minuteOfDay = currentMinuteOfDay()
+        val byId = states.associateBy { it.entityId }
+        val leftFinished = activeReminders.keys.filter { id ->
+            val raw = byId[id]?.state?.trim()?.lowercase(Locale.US).orEmpty()
+            raw.isNotEmpty() && raw !in cfg.announceStates
+        }
+        if (leftFinished.isNotEmpty()) {
+            leftFinished.forEach { activeReminders.remove(it) }
+            renderReminderCard()
+        }
+        val events = reminder.onStateEvents(states, cfg, nowMs, minuteOfDay)
+        if (events.isEmpty()) return
+        for (ev in events) {
+            activeReminders[ev.entityId] = ev.message
+            if (cfg.applianceNotify) {
+                HaNotifier.notifyReminder(activity, ev.label, ev.message, nowMs, quiet = false, language = cfg.language)
+            }
+        }
+        renderReminderCard()
+        if (config.ttsEnabled && !HaQuietHours.isQuiet(cfg.quietHours, minuteOfDay)) {
+            val v = voice ?: HaVoice(activity).also { voice = it }
+            events.forEachIndexed { i, ev ->
+                if (i == 0) v.speak(ev.message) else main.postDelayed({ voice?.speak(ev.message) }, 2500L * i)
+            }
         }
     }
 
+    private fun renderReminderCard() {
+        if (!::reminderCard.isInitialized) return
+        if (activeReminders.isEmpty()) {
+            reminderCard.visibility = View.GONE
+        } else {
+            reminderBody.text = activeReminders.values.joinToString("\n")
+            reminderCard.visibility = View.VISIBLE
+        }
+    }
+
+    private fun dismissReminderCard() {
+        armAutoClose()
+        activeReminders.clear()
+        reminderCard.visibility = View.GONE
+    }
+
     /**
-     * Burn-in protection: once per minute moves the bottom HA strip through a small cycle of
-     * offsets within -3dp..+3dp, slowly. Off (or dashboard burn_in_shift=false) returns it to rest.
+     * Theme- and power-save-aware burn-in protection (see [HaBurnIn]).
+     * Disabled (burn_in_shift=false) returns both the corner strip and panel container to (0, 0).
      */
     private fun applyBurnInShift() {
-        if (!dashboard.burnInShift) {
-            if (corner.translationX != 0f || corner.translationY != 0f) {
-                corner.animate().translationX(0f).translationY(0f).setDuration(2000).start()
-            }
-            return
-        }
-        val minute = System.currentTimeMillis() / 60_000L
-        if (minute == lastShiftMinute) return
-        lastShiftMinute = minute
-        val cycle = listOf(0 to 0, 3 to -2, -3 to 2, 2 to 3, -2 to -3, 3 to 3, -3 to -3)
-        val (x, y) = cycle[shiftStep % cycle.size]
-        shiftStep++
-        corner.animate().translationX(dp(x).toFloat()).translationY(dp(y).toFloat()).setDuration(4000).start()
+        val concreteTheme = HaTheme.concreteMode(effectiveThemeMode, isSystemNight())
+        val epochMinute = System.currentTimeMillis() / 60_000L
+        val plan = HaBurnIn.compute(dashboard.burnInShift, concreteTheme, powerSaveActive, epochMinute)
+        val key = "${dashboard.burnInShift}:$concreteTheme:$powerSaveActive:${plan.cornerOffsetDp}:${plan.panelOffsetDp}"
+        if (key == lastBurnInKey && epochMinute == lastShiftMinute) return
+        lastBurnInKey = key
+        lastShiftMinute = epochMinute
+        val duration = if (dashboard.burnInShift) 4000L else 2000L
+        corner.animate()
+            .translationX(dp(plan.cornerOffsetDp.first).toFloat())
+            .translationY(dp(plan.cornerOffsetDp.second).toFloat())
+            .setDuration(duration)
+            .start()
+        panelContent?.animate()
+            ?.translationX(dp(plan.panelOffsetDp.first).toFloat())
+            ?.translationY(dp(plan.panelOffsetDp.second).toFloat())
+            ?.setDuration(duration)
+            ?.start()
     }
 
     private fun runButton(btn: TextView, b: HaButton) {
@@ -1487,6 +1974,228 @@ class HaOverlay(private val activity: Activity) {
             btn.text = b.label
             applyButtonStates()
         }, 1800)
+    }
+
+    private fun runButtonHeadless(b: HaButton) {
+        if (!config.hasToken || io.isShutdown) return
+        val base = config.url
+        val token = config.token
+        val before = lastStates[b.entityId]?.state
+        io.execute {
+            val res = HaApi.callButton(base, token, b.entityId, b.action, before)
+            main.post {
+                if (activity.isFinishing || activity.isDestroyed) return@post
+                if (res.ok) {
+                    if (config.ttsEnabled) speakResult(b, before)
+                    main.postDelayed({ if (panelOpen) refreshStatus() }, 700)
+                } else {
+                    Toast.makeText(activity, HaTexts.message(uiContext, res), Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    // ---- Watchdog, memory guard, health dialog, widget & quick access ----
+
+    private fun runWatchdogTick() {
+        val nowMs = System.currentTimeMillis()
+        if (dashboard.memoryGuard.enabled) {
+            val pruned = climateHistory.prune(
+                nowMs = nowMs,
+                maxEntities = dashboard.memoryGuard.maxHistoryEntities,
+                pinnedEntityIds = dashboard.climateSensors.toSet(),
+            )
+            if (pruned > 0) memoryTrimCount++
+            val rt = Runtime.getRuntime()
+            if (HaMemoryGuard.isHeapUnderPressure(rt.totalMemory(), rt.freeMemory(), rt.maxMemory())) {
+                performAggressiveTrim()
+            }
+        }
+
+        val realtimeEnabled = HaRealtimePolicy.shouldUseRealtime(dashboard.realtime, config.url)
+        val decision = watchdog.evaluate(
+            cfg = dashboard.watchdog,
+            nowMs = nowMs,
+            resumed = resumed,
+            hasToken = config.hasToken,
+            realtimeEnabled = realtimeEnabled,
+            authInvalid = wsAuthInvalid,
+            wsConnected = realtimeConnected,
+            wsConnecting = wsClient != null && !realtimeConnected,
+            wsConnectingSinceMs = wsConnectingSinceMs,
+            wsReconnectScheduled = wsReconnectScheduled,
+            lastWsEventAtMs = lastAnyWsEventAtMs,
+            wsConnectedAtMs = wsConnectedAtMs,
+            statusInFlight = statusInFlight,
+            statusStartedAtMs = statusStartedAtMs,
+        )
+        when (decision.action) {
+            HaWatchdogAction.REBUILD_WS -> {
+                Log.w(TAG, "Watchdog rebuilding WebSocket: ${decision.reason}")
+                stopRealtime()
+                wsBackoff.reset()
+                if (resumed && config.hasToken) startRealtime()
+            }
+            HaWatchdogAction.RESET_REFRESH -> {
+                Log.w(TAG, "Watchdog resetting stuck REST refresh: ${decision.reason}")
+                statusInFlight = false
+                statusStartedAtMs = 0L
+                statusGeneration++
+                if (resumed && config.hasToken) refreshStatus()
+            }
+            HaWatchdogAction.REBUILD_WS_AND_REFRESH -> {
+                Log.w(TAG, "Watchdog rebuilding WebSocket and refreshing: ${decision.reason}")
+                if (statusInFlight) {
+                    statusInFlight = false
+                    statusStartedAtMs = 0L
+                    statusGeneration++
+                }
+                stopRealtime()
+                wsBackoff.reset()
+                if (resumed && config.hasToken) {
+                    startRealtime()
+                    refreshStatus()
+                }
+            }
+            HaWatchdogAction.NONE -> Unit
+        }
+        publishHealthSnapshot()
+    }
+
+    private fun performAggressiveTrim() {
+        val nowMs = System.currentTimeMillis()
+        var trimmed = false
+        if (lastStates.isNotEmpty()) {
+            val before = lastStates.size
+            lastStates = HaMemoryGuard.trimStates(lastStates, dashboard, aggressive = true)
+            if (lastStates.size < before) trimmed = true
+        }
+        val histLimit = (dashboard.memoryGuard.maxHistoryEntities / 2)
+            .coerceAtLeast(HaMemoryGuard.MIN_MAX_HISTORY_ENTITIES)
+        if (climateHistory.prune(nowMs, histLimit, dashboard.climateSensors.toSet()) > 0) {
+            trimmed = true
+        }
+        if (!panelOpen && ::trendsContainer.isInitialized && trendsContainer.childCount > 0) {
+            trendsContainer.removeAllViews()
+            trendsDirtyWhilePowerSave = true
+            trimmed = true
+        }
+        if (trimmed) {
+            memoryTrimCount++
+        }
+        publishHealthSnapshot()
+    }
+
+    private fun buildHealthSnapshot(): HaHealthSnapshot {
+        val rt = Runtime.getRuntime()
+        val total = rt.totalMemory()
+        val free = rt.freeMemory()
+        val max = rt.maxMemory()
+        val usedMb = ((total - free).coerceAtLeast(0L)) / (1024L * 1024L)
+        val maxMb = max / (1024L * 1024L)
+        return HaHealthSnapshot(
+            wsMode = dashboard.realtime,
+            wsConnected = realtimeConnected,
+            wsConnecting = wsClient != null && !realtimeConnected,
+            wsAuthInvalid = wsAuthInvalid,
+            lastEventAtMs = lastAnyWsEventAtMs,
+            recoveryCount = watchdog.recoveryCount,
+            recentEvents = watchdog.recentEvents(),
+            retainedEntities = lastStates.size,
+            historyEntities = climateHistory.entities().size,
+            trimCount = memoryTrimCount,
+            usedMemoryMb = usedMb,
+            maxMemoryMb = maxMb,
+            memoryPercent = HaMemoryGuard.heapUsagePercent(total, free, max),
+        )
+    }
+
+    private fun publishHealthSnapshot() {
+        HaHealthMonitor.latestSnapshot = buildHealthSnapshot()
+    }
+
+    private fun openHealthDialog() {
+        if (activity.isFinishing || activity.isDestroyed) return
+        armAutoClose()
+        val snap = buildHealthSnapshot()
+        HaHealthMonitor.latestSnapshot = snap
+        HaHealthDialog.show(
+            activity = activity,
+            snapshot = snap,
+            languageConfig = dashboard.language,
+            onReconnectNow = { manualReconnect() },
+        )
+    }
+
+    private fun manualReconnect() {
+        watchdog.onManualReconnect(System.currentTimeMillis())
+        wsAuthInvalid = false
+        statusInFlight = false
+        statusStartedAtMs = 0L
+        statusGeneration++
+        backoff.reset()
+        wsBackoff.reset()
+        stopRealtime()
+        if (resumed && config.hasToken) {
+            startRealtime()
+            refreshStatus()
+        }
+        publishHealthSnapshot()
+        if (!activity.isFinishing && !activity.isDestroyed) {
+            Toast.makeText(activity, str(R.string.ha_health_reconnecting), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun requestPinWidget() {
+        armAutoClose()
+        val ok = HaDashboardWidget.requestPin(activity)
+        val msg = if (ok) str(R.string.ha_widget_pin_requested) else str(R.string.ha_widget_pin_unsupported)
+        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+    }
+
+    private fun syncQuickAccessAndWidget(urgent: Boolean) {
+        HaQuickAccess.syncNotification(activity, dashboard)
+        HaQuickAccess.syncLauncherShortcuts(activity, dashboard)
+        updateWidgetSnapshot(
+            connected = realtimeConnected || (lastErrorText.isEmpty() && lastStates.isNotEmpty()),
+            cfg = dashboard,
+            urgent = urgent,
+        )
+    }
+
+    private fun updateWidgetSnapshot(
+        connected: Boolean,
+        cfg: HaDashboardConfig,
+        urgent: Boolean,
+    ) {
+        if (io.isShutdown) return
+        val nowMs = System.currentTimeMillis()
+        val next = HaWidgetSnapshot.build(
+            states = lastStates.values.toList(),
+            cfg = cfg,
+            connected = connected,
+            nowMs = nowMs,
+            offlineLabel = HaTexts.sensorOffline(uiContext),
+        )
+        if (!HaWidgetSnapshot.shouldPushUpdate(lastWidgetSnapshot, next, lastWidgetPushAtMs, nowMs, urgent)) {
+            return
+        }
+        lastWidgetSnapshot = next
+        lastWidgetPushAtMs = nowMs
+        val appCtx = activity.applicationContext
+        val snapFile = HaWidgetSnapshot.file(appCtx)
+        io.execute {
+            if (!cfg.widget.enabled || cfg.widget.privacy) {
+                if (!HaWidgetSnapshot.delete(snapFile)) {
+                    Log.w(TAG, "Failed to delete HA widget snapshot")
+                }
+            } else {
+                if (!HaWidgetSnapshot.save(snapFile, next)) {
+                    Log.w(TAG, "Failed to save HA widget snapshot")
+                }
+            }
+            HaDashboardWidget.pushUpdate(appCtx)
+        }
     }
 
     companion object {

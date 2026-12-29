@@ -32,6 +32,7 @@ object HaEditorDialog {
     private const val TAB_BUTTONS = 0
     private const val TAB_APPLIANCES = 1
     private const val TAB_ROOMS = 2
+    private const val TAB_SYSTEM = 3
 
     private fun isSystemNight(activity: Activity): Boolean =
         (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -89,6 +90,7 @@ object HaEditorDialog {
             HaTheme.DARK_MODE to R.string.ha_editor_theme_dark,
             HaTheme.LIGHT_MODE to R.string.ha_editor_theme_light,
             HaTheme.HIGH_CONTRAST_MODE to R.string.ha_editor_theme_high_contrast,
+            HaTheme.NIGHT_AMBER_MODE to R.string.ha_editor_theme_night_amber,
         )
         val themeRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -96,6 +98,51 @@ object HaEditorDialog {
         }
         val themeChipViews = mutableListOf<Pair<String, TextView>>()
         previewBox.addView(themeRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+        val textScaleOptions = listOf(
+            HaTheme.TEXT_SCALE_NORMAL to R.string.ha_editor_text_scale_normal,
+            HaTheme.TEXT_SCALE_LARGE to R.string.ha_editor_text_scale_large,
+            HaTheme.TEXT_SCALE_EXTRA_LARGE to R.string.ha_editor_text_scale_extra_large,
+        )
+        val textScaleRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val textScaleLabel = TextView(activity).apply {
+            text = activity.getString(R.string.ha_editor_text_scale_label)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        textScaleRow.addView(textScaleLabel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+            marginEnd = dp(6)
+        })
+        val textScaleChipViews = mutableListOf<Pair<String, TextView>>()
+        previewBox.addView(textScaleRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+
+        val nightThemeOptions = listOf(
+            HaTheme.NIGHT_THEME_OFF to R.string.ha_editor_night_theme_off,
+            HaTheme.NIGHT_AMBER_MODE to R.string.ha_editor_theme_night_amber,
+            HaTheme.DARK_MODE to R.string.ha_editor_theme_dark,
+            HaTheme.HIGH_CONTRAST_MODE to R.string.ha_editor_theme_high_contrast,
+        )
+        val nightThemeRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val nightThemeLabel = TextView(activity).apply {
+            text = activity.getString(R.string.ha_editor_night_theme_label)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        nightThemeRow.addView(nightThemeLabel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+            marginEnd = dp(6)
+        })
+        val nightThemeChipViews = mutableListOf<Pair<String, TextView>>()
+        previewBox.addView(nightThemeRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
 
         root.addView(previewBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
             bottomMargin = dp(8)
@@ -119,6 +166,7 @@ object HaEditorDialog {
             R.string.ha_editor_tab_buttons,
             R.string.ha_editor_tab_appliances,
             R.string.ha_editor_tab_rooms,
+            R.string.ha_editor_tab_system,
         )
         val tabViews = mutableListOf<TextView>()
 
@@ -139,7 +187,13 @@ object HaEditorDialog {
 
             previewBox.background = pillBg(palette.panelBg, 8f, HaTheme.withAlpha(palette.text, 0x33))
             previewTitle.setTextColor(palette.textMuted)
+            textScaleLabel.setTextColor(palette.textMuted)
+            nightThemeLabel.setTextColor(palette.textMuted)
             previewText.setTextColor(palette.text)
+            previewText.setTextSize(
+                TypedValue.COMPLEX_UNIT_SP,
+                13f * HaTheme.textScaleMultiplier(editor.config.textScale),
+            )
             val lines = editor.previewLines(states)
             previewText.text = if (lines.isEmpty()) {
                 activity.getString(R.string.ha_editor_preview_empty)
@@ -150,6 +204,24 @@ object HaEditorDialog {
             val selectedTheme = HaTheme.normalize(editor.config.theme)
             for ((mode, tv) in themeChipViews) {
                 val active = mode == selectedTheme
+                val bg = if (active) palette.active else palette.idle
+                val stroke = if (active) palette.activeStroke else HaTheme.withAlpha(palette.text, 0x33)
+                tv.background = pillBg(bg, 6f, stroke)
+                tv.setTextColor(HaTheme.textOn(bg, palette))
+            }
+
+            val selectedScale = HaTheme.normalizeTextScale(editor.config.textScale)
+            for ((scale, tv) in textScaleChipViews) {
+                val active = scale == selectedScale
+                val bg = if (active) palette.active else palette.idle
+                val stroke = if (active) palette.activeStroke else HaTheme.withAlpha(palette.text, 0x33)
+                tv.background = pillBg(bg, 6f, stroke)
+                tv.setTextColor(HaTheme.textOn(bg, palette))
+            }
+
+            val selectedNightTheme = HaTheme.normalizeNightTheme(editor.config.nightTheme)
+            for ((mode, tv) in nightThemeChipViews) {
+                val active = mode == selectedNightTheme
                 val bg = if (active) palette.active else palette.idle
                 val stroke = if (active) palette.activeStroke else HaTheme.withAlpha(palette.text, 0x33)
                 tv.background = pillBg(bg, 6f, stroke)
@@ -171,22 +243,57 @@ object HaEditorDialog {
                 TAB_BUTTONS -> renderButtonsTab(activity, editor, states, palette, listContainer, ::dp, ::pillBg, ::refresh)
                 TAB_APPLIANCES -> renderAppliancesTab(activity, editor, states, palette, listContainer, ::dp, ::pillBg, ::refresh)
                 TAB_ROOMS -> renderRoomsTab(activity, editor, states, palette, listContainer, ::dp, ::pillBg, ::refresh)
+                TAB_SYSTEM -> renderSystemTab(activity, editor, palette, listContainer, ::dp, ::pillBg, ::refresh)
             }
         }
 
         themeOptions.forEachIndexed { idx, (mode, resId) ->
             val tv = TextView(activity).apply {
                 text = activity.getString(resId)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
-                setPadding(dp(6), dp(5), dp(6), dp(5))
+                setPadding(dp(4), dp(5), dp(4), dp(5))
                 setOnClickListener {
                     if (editor.setTheme(mode)) refresh()
                 }
             }
             themeChipViews += mode to tv
             themeRow.addView(tv, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                if (idx > 0) marginStart = dp(4)
+            })
+        }
+
+        textScaleOptions.forEachIndexed { idx, (scale, resId) ->
+            val tv = TextView(activity).apply {
+                text = activity.getString(resId)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(5), dp(4), dp(5))
+                setOnClickListener {
+                    if (editor.setTextScale(scale)) refresh()
+                }
+            }
+            textScaleChipViews += scale to tv
+            textScaleRow.addView(tv, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                if (idx > 0) marginStart = dp(4)
+            })
+        }
+
+        nightThemeOptions.forEachIndexed { idx, (mode, resId) ->
+            val tv = TextView(activity).apply {
+                text = activity.getString(resId)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(5), dp(4), dp(5))
+                setOnClickListener {
+                    if (editor.setNightTheme(mode)) refresh()
+                }
+            }
+            nightThemeChipViews += mode to tv
+            nightThemeRow.addView(tv, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
                 if (idx > 0) marginStart = dp(4)
             })
         }
@@ -348,6 +455,91 @@ object HaEditorDialog {
         container.addView(addRowButton(activity, palette, dp, pillBg) {
             showAddAppliancePicker(activity, editor, states, dp, onChanged)
         })
+
+        // Appliance notifications & unemptied reminder settings
+        val sectionText = HaTheme.textOn(palette.idle, palette)
+        val alertBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = pillBg(palette.idle, 8f, 0)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            }
+        }
+        alertBox.addView(TextView(activity).apply {
+            text = activity.getString(R.string.ha_editor_section_appliance_alerts)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(palette.textMuted)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, dp(4))
+        })
+
+        val notifyBox = CheckBox(activity).apply {
+            text = activity.getString(R.string.ha_editor_appliance_notify)
+            setTextColor(sectionText)
+            isChecked = editor.config.applianceNotify
+            setOnCheckedChangeListener { _, checked ->
+                if (editor.setApplianceNotify(checked)) onChanged()
+            }
+        }
+        alertBox.addView(notifyBox)
+
+        val allowNotifBtn = TextView(activity).apply {
+            text = activity.getString(R.string.ha_editor_allow_notifications)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(HaTheme.textOn(palette.active, palette))
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = pillBg(palette.active, 6f, 0)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener {
+                val alreadyAllowed = HaNotifier.requestOrOpenSettings(activity)
+                if (alreadyAllowed) {
+                    Toast.makeText(activity, R.string.ha_editor_notifications_allowed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        alertBox.addView(allowNotifBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+            topMargin = dp(4)
+            bottomMargin = dp(6)
+        })
+
+        val reminderRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(2), 0, dp(2))
+        }
+        val reminderInput = EditText(activity).apply {
+            hint = activity.getString(R.string.ha_editor_reminder_minutes_hint)
+            setText(editor.config.applianceReminderMinutes.toString())
+            setTextColor(sectionText)
+            setHintTextColor(HaTheme.withAlpha(sectionText, 0x88))
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+        }
+        val applyReminderBtn = TextView(activity).apply {
+            text = activity.getString(R.string.ha_editor_daily_summary_apply)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(HaTheme.textOn(palette.active, palette))
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = pillBg(palette.active, 6f, 0)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener {
+                val parsed = reminderInput.text.toString().trim().toIntOrNull()
+                if (parsed == null || parsed !in HaApplianceReminder.MIN_MINUTES..HaApplianceReminder.MAX_MINUTES) {
+                    Toast.makeText(activity, R.string.ha_editor_invalid_reminder_minutes, Toast.LENGTH_SHORT).show()
+                } else if (editor.setApplianceReminderMinutes(parsed)) {
+                    onChanged()
+                }
+            }
+        }
+        reminderRow.addView(reminderInput, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        reminderRow.addView(applyReminderBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+            marginStart = dp(8)
+        })
+        alertBox.addView(reminderRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        container.addView(alertBox)
     }
 
     private fun renderRoomsTab(
@@ -493,6 +685,278 @@ object HaEditorDialog {
         sectionBox.addView(summarySpeakBox)
 
         container.addView(sectionBox)
+
+        // Power-save settings
+        val powerBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = pillBg(palette.idle, 8f, 0)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            }
+        }
+        powerBox.addView(TextView(activity).apply {
+            text = activity.getString(R.string.ha_editor_section_power_save)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(palette.textMuted)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, dp(4))
+        })
+
+        val ps = editor.config.powerSave
+        val powerEnabledBox = CheckBox(activity).apply {
+            text = activity.getString(R.string.ha_editor_power_save_enabled)
+            setTextColor(sectionText)
+            isChecked = ps.enabled
+            setOnCheckedChangeListener { _, checked ->
+                if (editor.setPowerSave(checked, editor.config.powerSave.idleMinutes, editor.config.powerSave.brightness)) {
+                    onChanged()
+                }
+            }
+        }
+        powerBox.addView(powerEnabledBox)
+
+        val idleRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(2), 0, dp(2))
+        }
+        val idleInput = EditText(activity).apply {
+            hint = activity.getString(R.string.ha_editor_power_save_idle_hint)
+            setText(ps.idleMinutes.toString())
+            setTextColor(sectionText)
+            setHintTextColor(HaTheme.withAlpha(sectionText, 0x88))
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+        }
+        val applyIdleBtn = TextView(activity).apply {
+            text = activity.getString(R.string.ha_editor_daily_summary_apply)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(HaTheme.textOn(palette.active, palette))
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = pillBg(palette.active, 6f, 0)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener {
+                val parsed = idleInput.text.toString().trim().toIntOrNull()
+                if (parsed == null || parsed !in HaPowerSave.MIN_IDLE_MINUTES..HaPowerSave.MAX_IDLE_MINUTES) {
+                    Toast.makeText(activity, R.string.ha_editor_invalid_power_save_idle, Toast.LENGTH_SHORT).show()
+                } else if (editor.setPowerSave(
+                        editor.config.powerSave.enabled,
+                        parsed,
+                        editor.config.powerSave.brightness,
+                    )
+                ) {
+                    onChanged()
+                }
+            }
+        }
+        idleRow.addView(idleInput, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        idleRow.addView(applyIdleBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+            marginStart = dp(8)
+        })
+        powerBox.addView(idleRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        container.addView(powerBox)
+    }
+
+    private fun renderSystemTab(
+        activity: Activity,
+        editor: HaDashboardEditor,
+        palette: HaPalette,
+        container: LinearLayout,
+        dp: (Int) -> Int,
+        pillBg: (Int, Float, Int) -> GradientDrawable,
+        onChanged: () -> Unit,
+    ) {
+        val sectionText = HaTheme.textOn(palette.idle, palette)
+        val activeText = HaTheme.textOn(palette.active, palette)
+
+        fun sectionBox(titleRes: Int): LinearLayout = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = pillBg(palette.idle, 8f, 0)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+            addView(TextView(activity).apply {
+                text = activity.getString(titleRes)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(palette.textMuted)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(0, 0, 0, dp(4))
+            })
+        }
+
+        fun actionButton(labelRes: Int, onClick: () -> Unit): TextView = TextView(activity).apply {
+            text = activity.getString(labelRes)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(activeText)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = pillBg(palette.active, 6f, 0)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener { onClick() }
+        }
+
+        // Dashboard health status button
+        container.addView(
+            actionButton(R.string.ha_editor_open_health) {
+                HaHealthDialog.show(
+                    activity = activity,
+                    snapshot = HaHealthMonitor.latestSnapshot,
+                    languageConfig = editor.config.language,
+                    onReconnectNow = HaHealthMonitor.reconnectHandler,
+                )
+            },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) },
+        )
+
+        // Watchdog section
+        val wdBox = sectionBox(R.string.ha_editor_section_watchdog)
+        val wd = editor.config.watchdog
+        wdBox.addView(CheckBox(activity).apply {
+            text = activity.getString(R.string.ha_editor_watchdog_enabled)
+            setTextColor(sectionText)
+            isChecked = wd.enabled
+            setOnCheckedChangeListener { _, checked ->
+                if (editor.setWatchdog(checked, editor.config.watchdog.silentMinutes)) onChanged()
+            }
+        })
+        val wdRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(2), 0, dp(2))
+        }
+        val wdSilentInput = EditText(activity).apply {
+            hint = activity.getString(R.string.ha_editor_watchdog_silent_hint)
+            setText(wd.silentMinutes.toString())
+            setTextColor(sectionText)
+            setHintTextColor(HaTheme.withAlpha(sectionText, 0x88))
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+        }
+        wdRow.addView(wdSilentInput, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        wdRow.addView(
+            actionButton(R.string.ha_editor_daily_summary_apply) {
+                val parsed = wdSilentInput.text.toString().trim().toIntOrNull()
+                if (parsed == null || parsed !in HaWatchdog.MIN_SILENT_MINUTES..HaWatchdog.MAX_SILENT_MINUTES) {
+                    Toast.makeText(activity, R.string.ha_editor_invalid_watchdog_silent, Toast.LENGTH_SHORT).show()
+                } else if (editor.setWatchdog(editor.config.watchdog.enabled, parsed)) {
+                    onChanged()
+                }
+            },
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) },
+        )
+        wdBox.addView(wdRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        container.addView(wdBox)
+
+        // Memory guard section
+        val mgBox = sectionBox(R.string.ha_editor_section_memory_guard)
+        val mg = editor.config.memoryGuard
+        mgBox.addView(CheckBox(activity).apply {
+            text = activity.getString(R.string.ha_editor_memory_guard_enabled)
+            setTextColor(sectionText)
+            isChecked = mg.enabled
+            setOnCheckedChangeListener { _, checked ->
+                if (editor.setMemoryGuard(checked, editor.config.memoryGuard.maxEntities, editor.config.memoryGuard.maxHistoryEntities)) {
+                    onChanged()
+                }
+            }
+        })
+        val mgRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(2), 0, dp(2))
+        }
+        val maxEntInput = EditText(activity).apply {
+            hint = activity.getString(R.string.ha_editor_memory_max_entities_hint)
+            setText(mg.maxEntities.toString())
+            setTextColor(sectionText)
+            setHintTextColor(HaTheme.withAlpha(sectionText, 0x88))
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+        }
+        val maxHistInput = EditText(activity).apply {
+            hint = activity.getString(R.string.ha_editor_memory_max_history_hint)
+            setText(mg.maxHistoryEntities.toString())
+            setTextColor(sectionText)
+            setHintTextColor(HaTheme.withAlpha(sectionText, 0x88))
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+        }
+        mgRow.addView(maxEntInput, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        mgRow.addView(maxHistInput, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+        mgRow.addView(
+            actionButton(R.string.ha_editor_daily_summary_apply) {
+                val maxE = maxEntInput.text.toString().trim().toIntOrNull()
+                val maxH = maxHistInput.text.toString().trim().toIntOrNull()
+                if (maxE == null || maxH == null ||
+                    maxE !in HaMemoryGuard.MIN_MAX_ENTITIES..HaMemoryGuard.MAX_MAX_ENTITIES ||
+                    maxH !in HaMemoryGuard.MIN_MAX_HISTORY_ENTITIES..HaMemoryGuard.MAX_MAX_HISTORY_ENTITIES
+                ) {
+                    Toast.makeText(activity, R.string.ha_editor_invalid_memory_guard, Toast.LENGTH_SHORT).show()
+                } else if (editor.setMemoryGuard(editor.config.memoryGuard.enabled, maxE, maxH)) {
+                    onChanged()
+                }
+            },
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) },
+        )
+        mgBox.addView(mgRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        container.addView(mgBox)
+
+        // Widget & lock-screen shortcuts section
+        val wgBox = sectionBox(R.string.ha_editor_section_widget_shortcuts)
+        val wg = editor.config.widget
+        wgBox.addView(CheckBox(activity).apply {
+            text = activity.getString(R.string.ha_editor_widget_enabled)
+            setTextColor(sectionText)
+            isChecked = wg.enabled
+            setOnCheckedChangeListener { _, checked ->
+                if (editor.setWidget(checked, editor.config.widget.privacy)) onChanged()
+            }
+        })
+        wgBox.addView(CheckBox(activity).apply {
+            text = activity.getString(R.string.ha_editor_widget_privacy)
+            setTextColor(sectionText)
+            isChecked = wg.privacy
+            setOnCheckedChangeListener { _, checked ->
+                if (editor.setWidget(editor.config.widget.enabled, checked)) onChanged()
+            }
+        })
+        wgBox.addView(
+            actionButton(R.string.ha_editor_add_widget) {
+                val ok = HaDashboardWidget.requestPin(activity)
+                val msg = if (ok) R.string.ha_widget_pin_requested else R.string.ha_widget_pin_unsupported
+                Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+            },
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                topMargin = dp(4)
+                bottomMargin = dp(6)
+            },
+        )
+        wgBox.addView(CheckBox(activity).apply {
+            text = activity.getString(R.string.ha_editor_lock_screen_shortcuts)
+            setTextColor(sectionText)
+            isChecked = editor.config.lockScreenShortcuts
+            setOnCheckedChangeListener { _, checked ->
+                if (editor.setLockScreenShortcuts(checked)) {
+                    if (checked && !HaNotifier.hasPermission(activity)) {
+                        HaNotifier.requestOrOpenSettings(activity)
+                    }
+                    onChanged()
+                }
+            }
+        })
+        wgBox.addView(
+            actionButton(R.string.ha_editor_allow_notifications) {
+                val alreadyAllowed = HaNotifier.requestOrOpenSettings(activity)
+                if (alreadyAllowed) {
+                    Toast.makeText(activity, R.string.ha_editor_notifications_allowed, Toast.LENGTH_SHORT).show()
+                }
+            },
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(4) },
+        )
+        container.addView(wgBox)
     }
 
     private fun emptyHint(activity: Activity, resId: Int, palette: HaPalette, dp: (Int) -> Int): TextView =
@@ -877,6 +1341,12 @@ object HaEditorDialog {
         HaDashboardEditor.ERR_DUPLICATE_APPLIANCE -> activity.getString(R.string.ha_editor_err_duplicate_appliance)
         HaDashboardEditor.ERR_INVALID_SUMMARY_TIME -> activity.getString(R.string.ha_editor_err_invalid_summary_time)
         HaDashboardEditor.ERR_INVALID_THEME -> activity.getString(R.string.ha_editor_err_invalid_theme)
+        HaDashboardEditor.ERR_INVALID_REMINDER_MINUTES -> activity.getString(R.string.ha_editor_err_invalid_reminder_minutes)
+        HaDashboardEditor.ERR_INVALID_TEXT_SCALE -> activity.getString(R.string.ha_editor_err_invalid_text_scale)
+        HaDashboardEditor.ERR_INVALID_NIGHT_THEME -> activity.getString(R.string.ha_editor_err_invalid_night_theme)
+        HaDashboardEditor.ERR_INVALID_POWER_SAVE -> activity.getString(R.string.ha_editor_err_invalid_power_save)
+        HaDashboardEditor.ERR_INVALID_WATCHDOG -> activity.getString(R.string.ha_editor_err_invalid_watchdog)
+        HaDashboardEditor.ERR_INVALID_MEMORY_GUARD -> activity.getString(R.string.ha_editor_err_invalid_memory_guard)
         else -> code
     }
 }

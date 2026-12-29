@@ -60,6 +60,15 @@ object HaConfigTransfer {
         "daily_summary",
         "theme",
         "language",
+        "appliance_notify",
+        "appliance_reminder_minutes",
+        "text_scale",
+        "night_theme",
+        "power_save",
+        "watchdog",
+        "memory_guard",
+        "widget",
+        "lock_screen_shortcuts",
     )
 
     private val SECRET_KEY_PARTS = listOf(
@@ -154,6 +163,25 @@ object HaConfigTransfer {
         root.put("trends", config.trends)
         root.put("theme", HaTheme.normalize(config.theme))
         root.put("language", HaLocale.normalizeConfig(config.language))
+        root.put("appliance_notify", config.applianceNotify)
+        root.put(
+            "appliance_reminder_minutes",
+            config.applianceReminderMinutes.coerceIn(HaApplianceReminder.MIN_MINUTES, HaApplianceReminder.MAX_MINUTES),
+        )
+        root.put("text_scale", HaTheme.normalizeTextScale(config.textScale))
+        root.put("night_theme", HaTheme.normalizeNightTheme(config.nightTheme))
+        val ps = config.powerSave
+        if (ps != HaPowerSaveConfig() || root.has("power_save")) {
+            root.put(
+                "power_save",
+                JSONObject()
+                    .put("enabled", ps.enabled)
+                    .put("idle_minutes", ps.idleMinutes.coerceIn(HaPowerSave.MIN_IDLE_MINUTES, HaPowerSave.MAX_IDLE_MINUTES))
+                    .put("brightness", Math.round(ps.brightness.coerceIn(HaPowerSave.MIN_BRIGHTNESS, HaPowerSave.MAX_BRIGHTNESS) * 1000.0) / 1000.0),
+            )
+        } else {
+            root.remove("power_save")
+        }
         val ds = config.dailySummary
         if (ds != HaDailySummaryConfig() || root.has("daily_summary")) {
             root.put(
@@ -191,6 +219,41 @@ object HaConfigTransfer {
         } else {
             root.remove("night_mode")
         }
+        val wd = config.watchdog
+        if (wd != HaWatchdogConfig() || root.has("watchdog")) {
+            root.put(
+                "watchdog",
+                JSONObject()
+                    .put("enabled", wd.enabled)
+                    .put("silent_minutes", wd.silentMinutes.coerceIn(HaWatchdog.MIN_SILENT_MINUTES, HaWatchdog.MAX_SILENT_MINUTES)),
+            )
+        } else {
+            root.remove("watchdog")
+        }
+        val mg = config.memoryGuard
+        if (mg != HaMemoryGuardConfig() || root.has("memory_guard")) {
+            root.put(
+                "memory_guard",
+                JSONObject()
+                    .put("enabled", mg.enabled)
+                    .put("max_entities", mg.maxEntities.coerceIn(HaMemoryGuard.MIN_MAX_ENTITIES, HaMemoryGuard.MAX_MAX_ENTITIES))
+                    .put("max_history_entities", mg.maxHistoryEntities.coerceIn(HaMemoryGuard.MIN_MAX_HISTORY_ENTITIES, HaMemoryGuard.MAX_MAX_HISTORY_ENTITIES)),
+            )
+        } else {
+            root.remove("memory_guard")
+        }
+        val wg = config.widget
+        if (wg != HaWidgetConfig() || root.has("widget")) {
+            root.put(
+                "widget",
+                JSONObject()
+                    .put("enabled", wg.enabled)
+                    .put("privacy", wg.privacy),
+            )
+        } else {
+            root.remove("widget")
+        }
+        root.put("lock_screen_shortcuts", config.lockScreenShortcuts)
         stripSecrets(root)
         return root
     }
@@ -375,6 +438,41 @@ object HaConfigTransfer {
         if (root.has("language") && root.opt("language") !is String) {
             return "language must be a string"
         }
+        if (root.has("appliance_notify") && root.opt("appliance_notify") !is Boolean) {
+            return "appliance_notify must be a boolean"
+        }
+        if (root.has("appliance_reminder_minutes")) {
+            val n = root.opt("appliance_reminder_minutes") as? Number
+                ?: return "appliance_reminder_minutes must be a number"
+            if (n.toInt() !in HaApplianceReminder.MIN_MINUTES..HaApplianceReminder.MAX_MINUTES) {
+                return "appliance_reminder_minutes must be between 0 and 240"
+            }
+        }
+        if (root.has("text_scale") && root.opt("text_scale") !is String) {
+            return "text_scale must be a string"
+        }
+        if (root.has("night_theme") && root.opt("night_theme") !is String) {
+            return "night_theme must be a string"
+        }
+        if (root.has("power_save")) {
+            val ps = root.optJSONObject("power_save") ?: return "power_save must be an object"
+            if (ps.has("enabled") && ps.opt("enabled") !is Boolean) {
+                return "power_save.enabled must be a boolean"
+            }
+            if (ps.has("idle_minutes")) {
+                val n = ps.opt("idle_minutes") as? Number ?: return "power_save.idle_minutes must be a number"
+                if (n.toInt() !in HaPowerSave.MIN_IDLE_MINUTES..HaPowerSave.MAX_IDLE_MINUTES) {
+                    return "power_save.idle_minutes must be between 1 and 120"
+                }
+            }
+            if (ps.has("brightness")) {
+                val n = ps.opt("brightness") as? Number ?: return "power_save.brightness must be a number"
+                val d = n.toDouble()
+                if (d.isNaN() || d < HaPowerSave.MIN_BRIGHTNESS.toDouble() || d > HaPowerSave.MAX_BRIGHTNESS.toDouble()) {
+                    return "power_save.brightness must be between 0.02 and 1.0"
+                }
+            }
+        }
         if (root.has("daily_summary")) {
             val ds = root.optJSONObject("daily_summary") ?: return "daily_summary must be an object"
             if (ds.has("enabled") && ds.opt("enabled") !is Boolean) {
@@ -386,6 +484,49 @@ object HaConfigTransfer {
             if (ds.has("time") && ds.opt("time") !is String) {
                 return "daily_summary.time must be a string"
             }
+        }
+        if (root.has("watchdog")) {
+            val wd = root.optJSONObject("watchdog") ?: return "watchdog must be an object"
+            if (wd.has("enabled") && wd.opt("enabled") !is Boolean) {
+                return "watchdog.enabled must be a boolean"
+            }
+            if (wd.has("silent_minutes")) {
+                val n = wd.opt("silent_minutes") as? Number ?: return "watchdog.silent_minutes must be a number"
+                if (n.toInt() !in HaWatchdog.MIN_SILENT_MINUTES..HaWatchdog.MAX_SILENT_MINUTES) {
+                    return "watchdog.silent_minutes must be between 2 and 240"
+                }
+            }
+        }
+        if (root.has("memory_guard")) {
+            val mg = root.optJSONObject("memory_guard") ?: return "memory_guard must be an object"
+            if (mg.has("enabled") && mg.opt("enabled") !is Boolean) {
+                return "memory_guard.enabled must be a boolean"
+            }
+            if (mg.has("max_entities")) {
+                val n = mg.opt("max_entities") as? Number ?: return "memory_guard.max_entities must be a number"
+                if (n.toInt() !in HaMemoryGuard.MIN_MAX_ENTITIES..HaMemoryGuard.MAX_MAX_ENTITIES) {
+                    return "memory_guard.max_entities must be between 100 and 5000"
+                }
+            }
+            if (mg.has("max_history_entities")) {
+                val n = mg.opt("max_history_entities") as? Number
+                    ?: return "memory_guard.max_history_entities must be a number"
+                if (n.toInt() !in HaMemoryGuard.MIN_MAX_HISTORY_ENTITIES..HaMemoryGuard.MAX_MAX_HISTORY_ENTITIES) {
+                    return "memory_guard.max_history_entities must be between 8 and 512"
+                }
+            }
+        }
+        if (root.has("widget")) {
+            val wg = root.optJSONObject("widget") ?: return "widget must be an object"
+            if (wg.has("enabled") && wg.opt("enabled") !is Boolean) {
+                return "widget.enabled must be a boolean"
+            }
+            if (wg.has("privacy") && wg.opt("privacy") !is Boolean) {
+                return "widget.privacy must be a boolean"
+            }
+        }
+        if (root.has("lock_screen_shortcuts") && root.opt("lock_screen_shortcuts") !is Boolean) {
+            return "lock_screen_shortcuts must be a boolean"
         }
         return null
     }

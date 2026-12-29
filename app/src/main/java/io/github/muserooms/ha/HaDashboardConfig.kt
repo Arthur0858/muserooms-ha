@@ -65,10 +65,28 @@ data class HaDashboardConfig(
     val trends: Boolean = true,
     /** Optional daily summary card configuration (disabled by default). */
     val dailySummary: HaDailySummaryConfig = HaDailySummaryConfig(),
-    /** Panel theme: "auto" (default), "dark", "light", or "high_contrast". */
+    /** Panel theme: "auto" (default), "dark", "light", "high_contrast", or "night_amber". */
     val theme: String = DEFAULT_THEME,
     /** HA panel language override: "auto" (default), "en", "zh-TW", or "ja". */
     val language: String = DEFAULT_LANGUAGE,
+    /** Send local Android notifications when an appliance finishes (default false for privacy). */
+    val applianceNotify: Boolean = false,
+    /** Remind if an appliance stays finished for this many minutes (0 = disabled, valid 0..240). */
+    val applianceReminderMinutes: Int = 0,
+    /** Accessibility text scale: "normal" (1.0), "large" (1.3), or "extra_large" (1.6). */
+    val textScale: String = DEFAULT_TEXT_SCALE,
+    /** Optional theme override during quiet_hours: "off" (default) or any theme mode. */
+    val nightTheme: String = DEFAULT_NIGHT_THEME,
+    /** Optional standby power-save overlay and brightness dimming (disabled by default). */
+    val powerSave: HaPowerSaveConfig = HaPowerSaveConfig(),
+    /** Automatic WebSocket/refresh recovery watchdog (enabled by default). */
+    val watchdog: HaWatchdogConfig = HaWatchdogConfig(),
+    /** In-memory entity and climate history bounds for older devices (enabled by default). */
+    val memoryGuard: HaMemoryGuardConfig = HaMemoryGuardConfig(),
+    /** Home screen widget display and privacy settings (enabled with privacy=true by default). */
+    val widget: HaWidgetConfig = HaWidgetConfig(),
+    /** Ongoing silent lock-screen quick-access notification (disabled by default). */
+    val lockScreenShortcuts: Boolean = false,
 ) {
     /** A copy of this dashboard with [buttons] replaced (used by the in-app button picker). */
     fun withButtons(buttons: List<HaButton>): HaDashboardConfig = copy(buttons = buttons)
@@ -82,6 +100,8 @@ data class HaDashboardConfig(
         const val DEFAULT_REALTIME = "auto"
         const val DEFAULT_THEME = HaTheme.AUTO
         const val DEFAULT_LANGUAGE = HaLocale.AUTO
+        const val DEFAULT_TEXT_SCALE = HaTheme.TEXT_SCALE_NORMAL
+        const val DEFAULT_NIGHT_THEME = HaTheme.NIGHT_THEME_OFF
         val DEFAULT_ANNOUNCE_STATES: Set<String> = linkedSetOf("finished", "complete", "done")
         val ALLOWED_ACTIONS: Set<String> = linkedSetOf(
             "auto", "turn_on", "turn_off", "toggle",
@@ -167,6 +187,18 @@ data class HaDashboardConfig(
             val dailySummary = parseDailySummary(root.optJSONObject("daily_summary"))
             val theme = HaTheme.normalize(root.optString("theme", DEFAULT_THEME))
             val language = HaLocale.normalizeConfig(root.optString("language", DEFAULT_LANGUAGE))
+            val applianceNotify = (root.opt("appliance_notify") as? Boolean) ?: false
+            val applianceReminderMinutes = (root.opt("appliance_reminder_minutes") as? Number)
+                ?.toInt()
+                ?.coerceIn(HaApplianceReminder.MIN_MINUTES, HaApplianceReminder.MAX_MINUTES)
+                ?: 0
+            val textScale = HaTheme.normalizeTextScale(root.opt("text_scale") as? String)
+            val nightTheme = HaTheme.normalizeNightTheme(root.opt("night_theme") as? String)
+            val powerSave = parsePowerSave(root.optJSONObject("power_save"))
+            val watchdog = parseWatchdog(root.optJSONObject("watchdog"))
+            val memoryGuard = parseMemoryGuard(root.optJSONObject("memory_guard"))
+            val widget = parseWidget(root.optJSONObject("widget"))
+            val lockScreenShortcuts = (root.opt("lock_screen_shortcuts") as? Boolean) ?: false
             return HaDashboardConfig(
                 buttons = buttons,
                 appliances = appliances,
@@ -193,6 +225,73 @@ data class HaDashboardConfig(
                 dailySummary = dailySummary,
                 theme = theme,
                 language = language,
+                applianceNotify = applianceNotify,
+                applianceReminderMinutes = applianceReminderMinutes,
+                textScale = textScale,
+                nightTheme = nightTheme,
+                powerSave = powerSave,
+                watchdog = watchdog,
+                memoryGuard = memoryGuard,
+                widget = widget,
+                lockScreenShortcuts = lockScreenShortcuts,
+            )
+        }
+
+        /** Parses the optional "watchdog" object; missing or invalid values fall back to defaults. */
+        fun parseWatchdog(o: JSONObject?): HaWatchdogConfig {
+            if (o == null) return HaWatchdogConfig()
+            val enabled = (o.opt("enabled") as? Boolean) ?: true
+            val silentMinutes = (o.opt("silent_minutes") as? Number)
+                ?.toInt()
+                ?.coerceIn(HaWatchdog.MIN_SILENT_MINUTES, HaWatchdog.MAX_SILENT_MINUTES)
+                ?: HaWatchdog.DEFAULT_SILENT_MINUTES
+            return HaWatchdogConfig(enabled = enabled, silentMinutes = silentMinutes)
+        }
+
+        /** Parses the optional "memory_guard" object; missing or invalid values fall back to defaults. */
+        fun parseMemoryGuard(o: JSONObject?): HaMemoryGuardConfig {
+            if (o == null) return HaMemoryGuardConfig()
+            val enabled = (o.opt("enabled") as? Boolean) ?: true
+            val maxEntities = (o.opt("max_entities") as? Number)
+                ?.toInt()
+                ?.coerceIn(HaMemoryGuard.MIN_MAX_ENTITIES, HaMemoryGuard.MAX_MAX_ENTITIES)
+                ?: HaMemoryGuard.DEFAULT_MAX_ENTITIES
+            val maxHistoryEntities = (o.opt("max_history_entities") as? Number)
+                ?.toInt()
+                ?.coerceIn(HaMemoryGuard.MIN_MAX_HISTORY_ENTITIES, HaMemoryGuard.MAX_MAX_HISTORY_ENTITIES)
+                ?: HaMemoryGuard.DEFAULT_MAX_HISTORY_ENTITIES
+            return HaMemoryGuardConfig(
+                enabled = enabled,
+                maxEntities = maxEntities,
+                maxHistoryEntities = maxHistoryEntities,
+            )
+        }
+
+        /** Parses the optional "widget" object; missing or invalid values fall back to privacy-first defaults. */
+        fun parseWidget(o: JSONObject?): HaWidgetConfig {
+            if (o == null) return HaWidgetConfig()
+            val enabled = (o.opt("enabled") as? Boolean) ?: true
+            val privacy = (o.opt("privacy") as? Boolean) ?: true
+            return HaWidgetConfig(enabled = enabled, privacy = privacy)
+        }
+
+        /** Parses the optional "power_save" object; missing or invalid values fall back to defaults. */
+        fun parsePowerSave(o: JSONObject?): HaPowerSaveConfig {
+            if (o == null) return HaPowerSaveConfig()
+            val enabled = (o.opt("enabled") as? Boolean) ?: false
+            val idleMinutes = (o.opt("idle_minutes") as? Number)
+                ?.toInt()
+                ?.coerceIn(HaPowerSave.MIN_IDLE_MINUTES, HaPowerSave.MAX_IDLE_MINUTES)
+                ?: HaPowerSave.DEFAULT_IDLE_MINUTES
+            val brightness = (o.opt("brightness") as? Number)?.toDouble()
+                ?.takeUnless { it.isNaN() }
+                ?.toFloat()
+                ?.coerceIn(HaPowerSave.MIN_BRIGHTNESS, HaPowerSave.MAX_BRIGHTNESS)
+                ?: HaPowerSave.DEFAULT_BRIGHTNESS
+            return HaPowerSaveConfig(
+                enabled = enabled,
+                idleMinutes = idleMinutes,
+                brightness = brightness,
             )
         }
 
@@ -306,6 +405,25 @@ data class HaDashboardConfig(
             root.put("trends", config.trends)
             root.put("theme", HaTheme.normalize(config.theme))
             root.put("language", HaLocale.normalizeConfig(config.language))
+            root.put("appliance_notify", config.applianceNotify)
+            root.put(
+                "appliance_reminder_minutes",
+                config.applianceReminderMinutes.coerceIn(HaApplianceReminder.MIN_MINUTES, HaApplianceReminder.MAX_MINUTES),
+            )
+            root.put("text_scale", HaTheme.normalizeTextScale(config.textScale))
+            root.put("night_theme", HaTheme.normalizeNightTheme(config.nightTheme))
+            val ps = config.powerSave
+            if (ps != HaPowerSaveConfig() || root.has("power_save")) {
+                root.put(
+                    "power_save",
+                    JSONObject()
+                        .put("enabled", ps.enabled)
+                        .put("idle_minutes", ps.idleMinutes.coerceIn(HaPowerSave.MIN_IDLE_MINUTES, HaPowerSave.MAX_IDLE_MINUTES))
+                        .put("brightness", Math.round(ps.brightness.coerceIn(HaPowerSave.MIN_BRIGHTNESS, HaPowerSave.MAX_BRIGHTNESS) * 1000.0) / 1000.0),
+                )
+            } else {
+                root.remove("power_save")
+            }
             val ds = config.dailySummary
             if (ds != HaDailySummaryConfig() || root.has("daily_summary")) {
                 root.put(
@@ -343,6 +461,41 @@ data class HaDashboardConfig(
             } else {
                 root.remove("night_mode")
             }
+            val wd = config.watchdog
+            if (wd != HaWatchdogConfig() || root.has("watchdog")) {
+                root.put(
+                    "watchdog",
+                    JSONObject()
+                        .put("enabled", wd.enabled)
+                        .put("silent_minutes", wd.silentMinutes.coerceIn(HaWatchdog.MIN_SILENT_MINUTES, HaWatchdog.MAX_SILENT_MINUTES)),
+                )
+            } else {
+                root.remove("watchdog")
+            }
+            val mg = config.memoryGuard
+            if (mg != HaMemoryGuardConfig() || root.has("memory_guard")) {
+                root.put(
+                    "memory_guard",
+                    JSONObject()
+                        .put("enabled", mg.enabled)
+                        .put("max_entities", mg.maxEntities.coerceIn(HaMemoryGuard.MIN_MAX_ENTITIES, HaMemoryGuard.MAX_MAX_ENTITIES))
+                        .put("max_history_entities", mg.maxHistoryEntities.coerceIn(HaMemoryGuard.MIN_MAX_HISTORY_ENTITIES, HaMemoryGuard.MAX_MAX_HISTORY_ENTITIES)),
+                )
+            } else {
+                root.remove("memory_guard")
+            }
+            val wg = config.widget
+            if (wg != HaWidgetConfig() || root.has("widget")) {
+                root.put(
+                    "widget",
+                    JSONObject()
+                        .put("enabled", wg.enabled)
+                        .put("privacy", wg.privacy),
+                )
+            } else {
+                root.remove("widget")
+            }
+            root.put("lock_screen_shortcuts", config.lockScreenShortcuts)
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeText(root.toString(2) + "\n", Charsets.UTF_8)
             if (file.exists() && !file.delete()) return false

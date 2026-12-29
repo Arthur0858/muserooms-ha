@@ -1038,6 +1038,10 @@ new MutationObserver(sweep).observe(document,{childList:true,subtree:true});
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        if (intent != null) {
+            setIntent(intent)
+            haOverlay?.handleQuickIntent(intent)
+        }
         ensureScreenUnlockedAndAwake()
         applyImmersiveFullscreen()
     }

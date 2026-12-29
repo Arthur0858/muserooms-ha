@@ -20,8 +20,18 @@ object HaQuietHours {
     }
 }
 
+/** One appliance completion event detected by [HaApplianceAlertTracker.onPollEvents]. */
+data class HaApplianceFinishEvent(
+    val entityId: String,
+    val label: String,
+    val state: String,
+    val phrase: String,
+    val shouldSpeak: Boolean,
+    val quiet: Boolean,
+)
+
 /**
- * Watches configured appliance status sensors and decides when to announce that one finished.
+ * Watches configured appliance status sensors and decides when to announce or notify that one finished.
  * Pure logic: the caller supplies the states, the settings and the local minute of day.
  */
 class HaApplianceAlertTracker {
@@ -37,6 +47,43 @@ class HaApplianceAlertTracker {
     }
 
     /**
+     * Returns all appliances that transitioned from an active state to a finished state on this poll,
+     * regardless of [ttsEnabled] or quiet hours, so system notifications still fire once per cycle.
+     * The first poll after start or [reset] only records states and never emits events.
+     */
+    fun onPollEvents(
+        states: List<HaEntity>,
+        config: HaDashboardConfig,
+        ttsEnabled: Boolean,
+        minuteOfDay: Int,
+    ): List<HaApplianceFinishEvent> {
+        val byId = states.associateBy { it.entityId }
+        val out = mutableListOf<HaApplianceFinishEvent>()
+        val quiet = HaQuietHours.isQuiet(config.quietHours, minuteOfDay)
+        val speak = config.announceOnFinish && ttsEnabled && !quiet
+        for (a in config.appliances) {
+            val e = byId[a.entityId] ?: continue
+            val now = e.state.trim().lowercase()
+            if (now in missing) continue // keep the last real state across a dropout
+            val before = previous.put(a.entityId, now)
+            if (!primed || before == null) continue
+            val wasActive = before !in config.idleStates && before !in config.announceStates
+            if (wasActive && now in config.announceStates) {
+                out += HaApplianceFinishEvent(
+                    entityId = a.entityId,
+                    label = a.label,
+                    state = now,
+                    phrase = phrase(a.label, HaStatus.stateLabel(now, config)),
+                    shouldSpeak = speak,
+                    quiet = quiet,
+                )
+            }
+        }
+        primed = true
+        return out
+    }
+
+    /**
      * Returns the announcements to speak for this poll (usually empty).
      * The first poll after start or [reset] only records states and never announces.
      */
@@ -45,30 +92,14 @@ class HaApplianceAlertTracker {
         config: HaDashboardConfig,
         ttsEnabled: Boolean,
         minuteOfDay: Int,
-    ): List<String> {
-        val byId = states.associateBy { it.entityId }
-        val out = mutableListOf<String>()
-        val speak = primed && config.announceOnFinish && ttsEnabled &&
-            !HaQuietHours.isQuiet(config.quietHours, minuteOfDay)
-        for (a in config.appliances) {
-            val e = byId[a.entityId] ?: continue
-            val now = e.state.trim().lowercase()
-            if (now in missing) continue // keep the last real state across a dropout
-            val before = previous.put(a.entityId, now)
-            if (!speak || before == null) continue
-            val wasActive = before !in config.idleStates && before !in config.announceStates
-            if (wasActive && now in config.announceStates) {
-                out += phrase(a.label, HaStatus.stateLabel(now, config))
-            }
-        }
-        primed = true
-        return out
-    }
+    ): List<String> = onPollEvents(states, config, ttsEnabled, minuteOfDay)
+        .filter { it.shouldSpeak }
+        .map { it.phrase }
 
     companion object {
         private fun cjk(c: Char) = c.code in 0x2E80..0x9FFF || c.code in 0xF900..0xFAFF || c.code in 0xFF00..0xFFEF
 
-        /** "滾筒" + "已完成" -> "滾筒已完成"; Latin words get a space: "Washer" + "Finished" -> "Washer Finished". */
+        /** "洗衣機" + "已完成" -> "洗衣機已完成"; Latin words get a space: "Washer" + "Finished" -> "Washer Finished". */
         fun phrase(label: String, state: String): String {
             val l = label.trim()
             val s = state.trim()

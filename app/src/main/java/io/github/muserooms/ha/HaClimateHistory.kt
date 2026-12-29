@@ -86,6 +86,60 @@ class HaClimateHistory(
         seriesByEntity.filterValues { it.isNotEmpty() }.keys.toSet()
 
     /**
+     * Prunes samples older than [windowMs] (24h) relative to [nowMs], removes entities with no
+     * remaining samples, and caps the total entity count to [maxEntities] while prioritizing
+     * [pinnedEntityIds] (e.g. configured `climate_sensors`) and then most recently updated entities.
+     * Returns the number of evicted entities.
+     */
+    @Synchronized
+    fun prune(
+        nowMs: Long,
+        maxEntities: Int,
+        pinnedEntityIds: Set<String> = emptySet(),
+    ): Int {
+        val cutoff = nowMs - safeWindowMs
+        var evictedEntities = 0
+        val mapIt = seriesByEntity.entries.iterator()
+        while (mapIt.hasNext()) {
+            val entry = mapIt.next()
+            val buckets = entry.value
+            val bucketIt = buckets.entries.iterator()
+            while (bucketIt.hasNext()) {
+                if (bucketIt.next().value.atMs < cutoff) {
+                    bucketIt.remove()
+                } else {
+                    break
+                }
+            }
+            if (buckets.isEmpty()) {
+                mapIt.remove()
+                evictedEntities++
+            }
+        }
+
+        val limit = maxEntities.coerceAtLeast(1)
+        if (seriesByEntity.size <= limit) return evictedEntities
+
+        val pinned = pinnedEntityIds.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val keptPinned = seriesByEntity.keys.count { it in pinned }
+        val nonPinnedSlots = (limit - keptPinned).coerceAtLeast(0)
+        val nonPinned = seriesByEntity.entries
+            .filter { it.key !in pinned }
+            .sortedWith(
+                compareByDescending<Map.Entry<String, TreeMap<Long, HaSample>>> {
+                    it.value.lastEntry()?.value?.atMs ?: Long.MIN_VALUE
+                }.thenBy { it.key },
+            )
+        if (nonPinned.size > nonPinnedSlots) {
+            for (i in nonPinnedSlots until nonPinned.size) {
+                seriesByEntity.remove(nonPinned[i].key)
+                evictedEntities++
+            }
+        }
+        return evictedEntities
+    }
+
+    /**
      * Returns time ranges within `[nowMs - windowMs, nowMs]` where [entityId] has no data for at
      * least [minGapMs], including any leading gap from window start to the first sample and any
      * trailing gap from the last sample to [nowMs].

@@ -8,6 +8,35 @@ All notable changes to this fork are recorded here. The format follows
 
 ## [Unreleased]
 
+- Added automatic connection/refresh recovery watchdog (`HaWatchdog`, `watchdog: { enabled, silent_minutes }`)
+  with silent-WebSocket exponential backoff (15 → 30 → 60 min), stuck-connecting / stuck-REST-refresh
+  recovery with generation guards, 5-per-10-min rate limiting, 20-entry secret-free recovery log,
+  and a **Dashboard health** dialog (`HaHealthDialog`) with manual reconnect.
+- Added low-RAM memory guard and performance optimizations (`HaMemoryGuard`, `HaUiCoalescer`,
+  `memory_guard: { enabled, max_entities, max_history_entities }`) with deterministic state trimming,
+  periodic `HaClimateHistory.prune`, `ComponentCallbacks2` and ≥ 85% heap-pressure trimming,
+  500ms/2000ms UI redraw coalescing, deferred trend redraws while the panel is closed, and 60-second
+  battery broadcast caching in `HaPowerSave`.
+- Added home screen AppWidget (`HaDashboardWidget`, `HaWidgetSnapshot`, `widget: { enabled, privacy }`
+  defaulting to privacy mode, atomic display-only snapshot, 30-min stale indicator, in-app pin button),
+  optional silent lock-screen quick-access notification (`lock_screen_shortcuts: false` default,
+  confirmation-gated button actions, detail-free public view), and `ha_`-prefixed dynamic launcher
+  shortcuts (`HaQuickAccess`), plus System tab controls in the Dashboard editor.
+- Added local Android appliance finish notifications (`HaNotifier` with `ha_appliance` / silent
+  `ha_appliance_quiet` channels, `VISIBILITY_PRIVATE` detail-free lock-screen summary, Android 13+
+  `POST_NOTIFICATIONS` permission check and in-editor permission button, `appliance_notify: false`
+  default) that fire once per completion cycle even when TTS is off or during `quiet_hours`.
+- Added unemptied appliance reminders (`HaApplianceReminder`, `appliance_reminder_minutes: 0..240`)
+  with dishwasher air-dry wording, quiet-hours deferral, dismissible panel card, notification/TTS
+  integration, and Dashboard editor controls.
+- Added accessibility text scaling (`text_scale: "normal" | "large" | "extra_large"` with 64dp/80dp
+  touch targets, reduced columns, scrollable wrapped layout, and `contentDescription`), the
+  `night_amber` low-blue-light theme (contrast ≥ 4.5:1), and automatic quiet-hours `night_theme`
+  switching with live preview in the Dashboard editor.
+- Added standby power-save dimming (`HaPowerSave`, `power_save: { enabled, idle_minutes, brightness }`)
+  with touch-consuming wake scrim, low-battery (< 40% unplugged) idle halving, deferred trend
+  redraws, and strict brightness priority (interaction > power save > night mode > system default),
+  plus theme- and power-save-aware burn-in protection (`HaBurnIn`).
 - Added multi-theme support (`HaTheme` / `HaPalette`: `auto`, `dark`, `light`, and `high_contrast`
   with WCAG contrast ≥ 7:1), live theme switcher in the Dashboard editor preview, centralized
   per-panel multi-language support (`HaLocale`, `language: "auto" | "en" | "zh-TW" | "ja"`) with

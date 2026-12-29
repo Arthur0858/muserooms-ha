@@ -131,24 +131,44 @@ are pre-checked. On *Save*, unchecked buttons are removed, kept buttons keep the
 action and spoken texts, and newly checked entities are added with their friendly name. The file is
 written to files/ha/dashboard.json and the screen reloads it at once. No computer or ADB needed.
 
-### Appliance finish announcements and quiet hours
+### Appliance finish announcements, notifications, reminders, and quiet hours
 
 When a configured appliance goes from an active state (for example running, washing, drying,
-paused) to a finished state (announce_states, default finished, complete, done), the
+paused) to a finished state (`announce_states`, default `finished`, `complete`, `done`), the
 device speaks "[label] [state]", for example "Washer Finished". It announces once per cycle, never
-on app start, and stays silent during quiet_hours (for example "23:00-06:00", which may cross
+on app start, and stays silent during `quiet_hours` (for example `"23:00-06:00"`, which may cross
 midnight) or when voice feedback is off.
 
-### Standby clock size, burn-in shift and night mode
+When `appliance_notify` is enabled (default `false` for lock-screen privacy), finishing an appliance
+also posts a local Android notification even when voice feedback is off or during `quiet_hours`
+(quiet hours use the silent `ha_appliance_quiet` channel; normal hours use `ha_appliance`).
+Notifications use `VISIBILITY_PRIVATE` with a detail-free lock-screen summary, and you can grant
+notification permission directly from the Dashboard editor's **Appliances** tab.
 
-clock_scale (0.8 to 1.6, default 1.0) enlarges the standby clock; its box grows with it and the
-date moves down so nothing is clipped. With burn_in_shift (default true), the clock and the HA
-status strip move by a few pixels once a minute to reduce burn-in on screens that stay on all day.
+Setting `appliance_reminder_minutes` (valid `0`–`240`, default `0` = off) triggers a one-time
+unemptied reminder if an appliance remains in a finished state for that long (resets once it leaves
+the finished state; deferred during `quiet_hours` until quiet hours end). Dishwashers prompt to open
+the door to air dry; other appliances prompt to unload.
+
+### Standby clock size, burn-in shift, night mode, and power save
+
+`clock_scale` (0.8 to 1.6, default 1.0) enlarges the standby clock; its box grows with it and the
+date moves down so nothing is clipped. With `burn_in_shift` (default `true`), the clock, HA status
+strip, and (in `light`, `high_contrast`, `night_amber`, or power-save) panel content shift gently to
+reduce burn-in (`light` up to ±8dp, `high_contrast` up to ±6dp without dimming text alpha, `dark` up
+to ±4dp; `night_amber` and power-save shift every 2 minutes).
 
 With `night_mode` enabled, during `quiet_hours` the standby HA strip is dimmed (`dim_alpha`, 0.1–1.0,
 default `0.35`) or hidden (`hide_ha_strip: true`, leaving only the clock), and screen brightness can
 optionally be lowered (`brightness`, 0.01–1.0; omitted keeps system brightness). Opening the HA panel
 temporarily restores normal brightness.
+
+With `power_save` enabled (`{ "enabled": true, "idle_minutes": 5, "brightness": 0.15 }`,
+`idle_minutes` `1`–`120`, `brightness` `0.02`–`1.0`), the standby screen dims with a dark scrim and
+lowered window brightness after idle timeout (halved to at least 1 minute when unplugged below 40%
+battery) or during `quiet_hours` when uninteracted. The first tap only wakes the screen without
+triggering controls underneath; brightness priority is interaction > power save > night mode > system
+default.
 
 ### Connection errors and automatic reconnect
 
@@ -176,12 +196,18 @@ uploaded. On startup or while Home Assistant is restarting, the standby chip and
 cached states with a `Cached · <age>` prefix until HA reconnects. Setting `"offline_cache": false`
 disables caching and deletes any existing cache file.
 
-### Themes & languages
+### Themes, accessibility text size & languages
 
-The HA panel supports four visual themes (`theme` in `dashboard.json`): `"auto"` (default, follows
-Android dark mode), `"dark"`, `"light"`, and `"high_contrast"` (pure black background, white text
-with ≥ 7:1 contrast, and vivid yellow active state). You can switch and preview all four themes live
-at the top of the **Dashboard editor**; changing the theme rebuilds the panel on reload.
+The HA panel supports five visual themes (`theme` in `dashboard.json`): `"auto"` (default, follows
+Android dark mode), `"dark"`, `"light"`, `"high_contrast"` (pure black background, white text
+with ≥ 7:1 contrast, and vivid yellow active state), and `"night_amber"` (pure black background with
+low-blue-light warm amber text, contrast ≥ 4.5:1). Setting `night_theme` (`"off"` or any theme)
+automatically switches to that theme during `quiet_hours` and restores the normal theme afterward.
+
+For readability, `text_scale` supports `"normal"` (1.0×), `"large"` (1.3×, min button height 64dp),
+and `"extra_large"` (1.6×, min button height 80dp, single-column scrollable layout with wrapping
+labels and screen-reader `contentDescription`). Theme, text size, and quiet-hours theme can all be
+previewed live in the **Dashboard editor**.
 
 The HA panel language can be overridden independently of the rest of the app via `language`:
 `"auto"` (default, maps `zh-TW`/`zh-Hant`/`zh-HK` → `zh-TW`, `ja` → `ja`, others → `en`), `"en"`,
@@ -264,8 +290,17 @@ upstream APK that would replace it. Install new versions of this edition from it
 | `offline_cache` | Persist the last known entity states in app-private storage (`files/ha/state-cache.json`) for instant startup and HA restarts. Never uploaded. Default `true`; setting `false` removes the cache file. |
 | `trends` | Show room climate trend arrows (`↑`/`→`/`↓`), sparklines, and mini line charts backed by local 24h history (`files/ha/climate-history.json`) with gap-only `/api/history/period` backfill. Default `true`. |
 | `daily_summary` | Optional daily summary card: `{ enabled, time?, speak? }` (default `{ enabled: false, time: "21:30", speak: false }`). Shows daily climate ranges and today's completed appliances; `speak: true` reads the first 3 lines outside `quiet_hours`. |
-| `theme` | Panel color theme: `"auto"` (default, follows system dark mode), `"dark"`, `"light"`, or `"high_contrast"` (black background, white text ≥ 7:1 contrast, yellow active). |
+| `theme` | Panel color theme: `"auto"` (default, follows system dark mode), `"dark"`, `"light"`, `"high_contrast"` (black background, white text ≥ 7:1 contrast, yellow active), or `"night_amber"` (black background, warm amber text ≥ 4.5:1). |
 | `language` | HA panel language override (affects only the HA panel): `"auto"` (default), `"en"`, `"zh-TW"`, or `"ja"`. |
+| `appliance_notify` | Send local Android notifications when an appliance finishes (uses silent channel during `quiet_hours`, private lock-screen summary). Default `false`. |
+| `appliance_reminder_minutes` | Remind once if an appliance stays finished for this many minutes (`0`–`240`, default `0` = disabled). Deferred during `quiet_hours`. |
+| `text_scale` | Accessibility text size: `"normal"` (1.0×), `"large"` (1.3×, 64dp buttons), or `"extra_large"` (1.6×, 80dp buttons). Default `"normal"`. |
+| `night_theme` | Optional theme override during `quiet_hours`: `"off"` (default) or any supported theme name. |
+| `power_save` | Optional standby power save: `{ enabled, idle_minutes?, brightness? }` (default `{ enabled: false, idle_minutes: 5, brightness: 0.15 }`, `idle_minutes` `1`–`120`, `brightness` `0.02`–`1.0`). |
+| `watchdog` | Automatic WebSocket and REST refresh recovery watchdog: `{ enabled?, silent_minutes? }` (default `{ enabled: true, silent_minutes: 15 }`, `silent_minutes` `2`–`240`). Doubles silent wait up to 60 min (or `silent_minutes`), respects `auth_invalid` and `realtime: "off"`, and rate-limits rebuilds to 5 per 10 min. Long-press the status bar or open **Dashboard health** in the editor to inspect status and trigger manual reconnect. |
+| `memory_guard` | Bounds retained entities and climate history for older devices: `{ enabled?, max_entities?, max_history_entities? }` (default `{ enabled: true, max_entities: 600, max_history_entities: 64 }`, `max_entities` `100`–`5000`, `max_history_entities` `8`–`512`). Always preserves configured buttons, appliances, `climate_sensors`, and `battery_guard`, responds to Android memory pressure, and coalesces high-frequency UI redraws. |
+| `widget` | Home screen AppWidget settings: `{ enabled?, privacy? }` (default `{ enabled: true, privacy: true }`). When `privacy: true`, the widget only shows a generic title and "Tap to open dashboard" and deletes any detailed snapshot (`files/ha/widget-snapshot.json`). Pin from the panel **Widget** button or Dashboard editor without ADB. |
+| `lock_screen_shortcuts` | Optional ongoing silent notification (`ha_quick_access`, `IMPORTANCE_LOW`) with quick actions for opening the panel and the first 2 buttons (always asks for confirmation; lock-screen public view hides all button names and home state). Default `false`. Dynamic launcher shortcuts (`ha_*`) are also synced without touching other app shortcuts. |
 
 The HA token is stored only in the app's private preferences and is never written to the dashboard
 file or logs.
@@ -378,20 +413,34 @@ dashboard.json 裡已有的按鈕會預先勾選。按「儲存」後，取消�
 動作與語音文字，新勾選的實體則以友善名稱加入。結果寫入 files/ha/dashboard.json，畫面立即重新載入，
 不需要電腦或 ADB。
 
-### 家電完成語音提醒與安靜時段
+### 家電完成提醒、系統通知、未取出提醒與安靜時段
 
 設定的家電從運轉中的狀態（例如 running、washing、drying、paused）變成完成狀態
-（announce_states，預設 finished、complete、done）時，裝置會念出「標籤＋狀態」，例如「洗衣機已完成」。
-每一輪只提醒一次，App 啟動時不提醒；在 quiet_hours（例如 "23:00-06:00"，可跨午夜）內或關閉語音回饋時不播報。
+（`announce_states`，預設 `finished`、`complete`、`done`）時，裝置會念出「標籤＋狀態」，例如「洗衣機已完成」。
+每一輪只提醒一次，App 啟動時不提醒；在 `quiet_hours`（例如 `"23:00-06:00"`，可跨午夜）內或關閉語音回饋時不播報。
 
-### 待機時鐘大小、防烙印位移與晚安模式
+啟用 `appliance_notify`（公開版注重鎖屏隱私，預設 `false`）後，即使關閉語音或在 `quiet_hours` 期間，
+家電完成仍會送出一次本機 Android 通知（安靜時段走靜音頻道 `ha_appliance_quiet`，一般時段走 `ha_appliance`），
+並使用 `VISIBILITY_PRIVATE` 與不含家電細節的鎖屏公開摘要。在看板編輯器的「家電」分頁即可開啟並點擊「允許通知」申請權限。
 
-clock_scale（0.8 到 1.6，預設 1.0）可放大待機時鐘；時鐘框會一起放大，日期往下移，不會被裁切。
-burn_in_shift（預設 true）開啟時，時鐘與 HA 狀態列每分鐘移動幾個像素，降低長時間顯示造成的烙印。
+設定 `appliance_reminder_minutes`（有效 `0`–`240`，預設 `0` 停用）後，若家電持續停留在完成狀態超過指定分鐘，
+會提醒一次並顯示可關閉提示（離開完成狀態自動重置；`quiet_hours` 內不打擾，結束後若仍未取出才提醒）。
+洗碗機類家電會提示開門晾乾，其餘家電提示取出。
+
+### 待機時鐘大小、防烙印位移、晚安模式與省電
+
+`clock_scale`（0.8 到 1.6，預設 1.0）可放大待機時鐘；時鐘框會一起放大，日期往下移，不會被裁切。
+`burn_in_shift`（預設 `true`）會依主題動態調整防烙印位移：`light` 最多 ±8dp、`high_contrast` 最多 ±6dp
+且不降低文字透明度、`dark` 最多 ±4dp；`night_amber` 或省電模式每 2 分鐘移動一次，且面板內容容器也會小幅位移。
 
 啟用 `night_mode` 後，在 `quiet_hours` 期間會自動調暗待機角落 HA 狀態列（`dim_alpha`，0.1–1.0，預設 `0.35`）
 或隱藏該狀態列只留時鐘（`hide_ha_strip: true`），亦可選填降低螢幕亮度（`brightness`，0.01–1.0；省略則維持系統預設）。
 開啟 HA 面板時會暫時恢復正常亮度。
+
+啟用 `power_save`（`{ "enabled": true, "idle_minutes": 5, "brightness": 0.15 }`，`idle_minutes` `1`–`120`、
+`brightness` `0.02`–`1.0`）後，閒置超時（未充電且電量低於 40% 時閒置時間減半，至少 1 分鐘）或在 `quiet_hours`
+未互動時會加上深色省電遮罩並降低視窗亮度；第一次觸控只喚醒並消費觸控，不會誤觸家電。亮度優先序為：
+互動 > 省電 > 晚安模式 > 系統預設。
 
 ### 連線錯誤與自動重連
 
@@ -411,11 +460,16 @@ REST 輪詢會自動降為每 5 分鐘一次作為備援快照。若反向代理
 （`files/ha/state-cache.json`），絕不上傳。App 啟動或 HA 重啟斷線期間，按鈕與狀態列會保留最後狀態並加上
 「`離線快取 · <時間>`」前綴，待連線恢復後自動切回即時顯示。將 `"offline_cache"` 設為 `false` 可關閉並刪除既有快取檔。
 
-### 主題與語言
+### 主題、無障礙大字與語言
 
-HA 面板支援四種視覺主題（`dashboard.json` 的 `theme` 欄位）：`"auto"`（預設，依系統深色模式切換）、
-`"dark"`、`"light"` 與 `"high_contrast"`（黑底、純白字對比 ≥ 7:1、黃色作用中）。在**看板編輯器**
-頂端預覽區可直接切換並即時預覽四種主題；設定變更重載後面板會即時重建套用。
+HA 面板支援五種視覺主題（`dashboard.json` 的 `theme` 欄位）：`"auto"`（預設，依系統深色模式切換）、
+`"dark"`、`"light"`、`"high_contrast"`（黑底、純白字對比 ≥ 7:1、黃色作用中）與 `"night_amber"`
+（純黑底、低藍光琥珀色文字，對比 ≥ 4.5:1）。設定 `night_theme`（`"off"` 或任一主題）後，於 `quiet_hours`
+期間會自動切換至夜間主題，離開後恢復原主題。
+
+無障礙大字（`text_scale`）支援 `"normal"`（1.0×）、`"large"`（1.3×，按鈕最小高度 64dp）與 `"extra_large"`
+（1.6×，按鈕最小高度 80dp，單欄可捲動、文字可換行，並提供朗讀用 `contentDescription`）。主題、文字大小與夜間主題皆可在
+**看板編輯器**頂端預覽區即時切換預覽。
 
 HA 面板語系可透過 `language` 欄位獨立於主程式切換（僅影響 HA 面板）：`"auto"`（預設，依系統語系對應
 `zh-TW`/`zh-Hant`/`zh-HK` → `zh-TW`、`ja` → `ja`、其餘 → `en`）、`"en"`、`"zh-TW"` 或 `"ja"`。
@@ -484,8 +538,17 @@ plug_entity（供電給充電器的 switch.* 智慧插座）、low（預設 35�
 | `offline_cache` | 是否將最後實體狀態快取於 App 私有目錄（`files/ha/state-cache.json`），絕不上傳，供啟動與斷線期間顯示。預設 `true`；設為 `false` 時會刪除既有快取檔。 |
 | `trends` | 是否顯示溫濕度趨勢箭頭、迷你圖並以本機 24 小時紀錄（`files/ha/climate-history.json`）搭配缺口補洞（`/api/history/period`）。預設 `true`。 |
 | `daily_summary` | 選填的每日摘要卡設定：`{ enabled, time?, speak? }`（預設 `{ enabled: false, time: "21:30", speak: false }`）。顯示今日溫濕度範圍與完成家電清單；`speak: true` 於非安靜時段語音播報前 3 行。 |
-| `theme` | 面板主題：`"auto"`（預設，跟隨系統深色模式）、`"dark"`、`"light"` 或 `"high_contrast"`（黑底、純白字對比 ≥ 7:1、黃色作用中）。 |
+| `theme` | 面板主題：`"auto"`（預設，跟隨系統深色模式）、`"dark"`、`"light"`、`"high_contrast"`（黑底、純白字對比 ≥ 7:1、黃色作用中）或 `"night_amber"`（純黑底、琥珀色文字對比 ≥ 4.5:1）。 |
 | `language` | HA 面板語系覆寫（僅影響 HA 面板）：`"auto"`（預設）、`"en"`、`"zh-TW"` 或 `"ja"`。 |
+| `appliance_notify` | 家電完成時是否送出本機 Android 通知（安靜時段走靜音頻道、鎖屏不顯示家電細節）。預設 `false`。 |
+| `appliance_reminder_minutes` | 家電持續處於完成狀態超過指定分鐘後提醒一次（`0`–`240`，預設 `0` 停用；安靜時段延後至結束後提醒）。 |
+| `text_scale` | 無障礙文字大小：`"normal"`（1.0×）、`"large"`（1.3×，按鈕最小 64dp）或 `"extra_large"`（1.6×，按鈕最小 80dp）。預設 `"normal"`。 |
+| `night_theme` | 選填的 `quiet_hours` 夜間主題覆寫：`"off"`（預設）或任一支援的主題名稱。 |
+| `power_save` | 選填的待機省電設定：`{ enabled, idle_minutes?, brightness? }`（預設 `{ enabled: false, idle_minutes: 5, brightness: 0.15 }`，`idle_minutes` `1`–`120`、`brightness` `0.02`–`1.0`）。 |
+| `watchdog` | 異常自動恢復 watchdog：`{ enabled?, silent_minutes? }`（預設 `{ enabled: true, silent_minutes: 15 }`，`silent_minutes` `2`–`240`）。連續靜默重建時等待時間逐步加倍（上限 60 分鐘或 `silent_minutes`），收到新事件即重置；`auth_invalid` 或 `realtime: "off"` 不自動重連，每 10 分鐘最多重建 5 次。長按狀態列或在編輯器點「看板健康狀態」可檢視恢復紀錄並手動立即重連。 |
+| `memory_guard` | 舊機省記憶體保護：`{ enabled?, max_entities?, max_history_entities? }`（預設 `{ enabled: true, max_entities: 600, max_history_entities: 64 }`，`max_entities` `100`–`5000`、`max_history_entities` `8`–`512`）。裁剪時永遠保留看板直接使用的實體，優先保留溫濕度感測器，回應系統記憶體壓力並合併高頻即時畫面重繪。 |
+| `widget` | 桌面小工具設定：`{ enabled?, privacy? }`（預設 `{ enabled: true, privacy: true }`）。`privacy: true` 時只顯示一般標題與「點擊開啟看板」，並刪除詳細快照（`files/ha/widget-snapshot.json`）。可由面板「小工具」按鈕或編輯器免 ADB 釘選至桌面。 |
+| `lock_screen_shortcuts` | 選填的常駐靜音快捷通知（`ha_quick_access`、`IMPORTANCE_LOW`），提供「開啟看板」與前 2 顆按鈕快捷（點擊一律開啟面板並再次確認後才執行；鎖屏公開版本不顯示按鈕名稱或家庭狀態）。預設 `false`。同時管理 `ha_` 前綴動態啟動器快捷，保留其他既有快捷。 |
 
 HA 權杖只存在 App 私有偏好設定中，不會寫入面板設定檔或記錄檔。
 
