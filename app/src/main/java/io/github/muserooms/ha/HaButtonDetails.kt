@@ -38,6 +38,15 @@ object HaButtonDetails {
         return lines.joinToString("\n")
     }
 
+    /** Returns the button's entity ID, plus [HaButton.stateEntity] if non-blank and distinct. */
+    fun entityIdsFor(b: HaButton): List<String> =
+        listOf(b.entityId.trim(), b.stateEntity.trim())
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+    /** Text placed on the clipboard when copying a button's entity ID(s). */
+    fun copyText(b: HaButton): String = entityIdsFor(b).joinToString("\n")
+
     /** Relative description of [lastChangedMillis] against [nowMillis]. */
     fun formatRelativeTime(lastChangedMillis: Long, nowMillis: Long, zh: Boolean): String {
         val diffMs = (nowMillis - lastChangedMillis).coerceAtLeast(0L)

@@ -404,4 +404,23 @@
     <string name="ha_sensor_offline">offline</string>
     <string name="ha_confirm_run">Run \"%1$s\"?</string>
     <string name="ha_confirm_ok">Confirm</string>
+    <string name="ha_settings_wizard">Setup wizard</string>
+    <string name="ha_wizard_start">Start setup</string>
+    <string name="ha_wizard_later">Later</string>
+    <string name="ha_wizard_skip">Skip</string>
+    <string name="ha_wizard_next">Next</string>
+    <string name="ha_wizard_fix">Fix</string>
+    <string name="ha_wizard_offer_title">Home Assistant setup</string>
+    <string name="ha_wizard_offer_message">Home Assistant is not fully configured yet. Start the setup wizard?</string>
+    <string name="ha_wizard_step_url">Setup (1/4): HA URL</string>
+    <string name="ha_wizard_step_token">Setup (2/4): Access token</string>
+    <string name="ha_wizard_step_test">Setup (3/4): Connection test</string>
+    <string name="ha_wizard_done_title">Setup checklist</string>
+    <string name="ha_wizard_check_url">Custom HA URL configured</string>
+    <string name="ha_wizard_check_token">Access token configured</string>
+    <string name="ha_wizard_check_connection">Connection test passed</string>
+    <string name="ha_wizard_check_buttons">Panel buttons configured</string>
+    <string name="ha_details_refresh">Refresh</string>
+    <string name="ha_details_copy_id">Copy id</string>
+    <string name="ha_details_copied">Entity ID copied</string>
 </resources>

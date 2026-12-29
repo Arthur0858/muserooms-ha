@@ -43,6 +43,7 @@ object HaApi {
 
     fun scriptTurnOnUrl(base: String) = base.trimEnd('/') + "/api/services/script/turn_on"
     fun statesUrl(base: String) = base.trimEnd('/') + "/api/states"
+    fun entityStateUrl(base: String, entityId: String) = base.trimEnd('/') + "/api/states/" + entityId
     fun apiUrl(base: String) = base.trimEnd('/') + "/api/"
     fun serviceUrl(base: String, call: HaServiceCall) = base.trimEnd('/') + call.path
 
@@ -155,6 +156,9 @@ object HaApi {
     fun getStates(base: String, token: String): HaResult =
         request("GET", statesUrl(base), token, null)
 
+    fun getEntityState(base: String, token: String, entityId: String): HaResult =
+        request("GET", entityStateUrl(base, entityId), token, null)
+
     /** GET /api/ : HA answers {"message": "API running."} when the token is accepted. */
     fun checkApi(base: String, token: String): HaResult =
         request("GET", apiUrl(base), token, null)
@@ -207,22 +211,33 @@ object HaApi {
         }
     }
 
+    private fun parseEntityObject(o: JSONObject): HaEntity? {
+        val id = o.optString("entity_id").trim()
+        if (id.isEmpty()) return null
+        val a = o.optJSONObject("attributes") ?: JSONObject()
+        return HaEntity(
+            entityId = id,
+            state = o.optString("state"),
+            name = a.optString("friendly_name").ifEmpty { id.substringAfter('.') },
+            unit = a.optString("unit_of_measurement"),
+            deviceClass = a.optString("device_class"),
+            lastChangedMillis = parseIsoMillis(o.opt("last_changed") as? String),
+        )
+    }
+
+    /** Parses GET /api/states/{entity_id}; returns null when the body is not a valid entity JSON object. */
+    fun parseEntity(body: String): HaEntity? = try {
+        parseEntityObject(JSONObject(body))
+    } catch (e: Exception) {
+        null
+    }
+
     /** Parses GET /api/states; returns an empty list when the body is not a JSON array. */
     fun parseStates(body: String): List<HaEntity> = try {
         val arr = JSONArray(body)
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            val id = o.optString("entity_id")
-            if (id.isEmpty()) return@mapNotNull null
-            val a = o.optJSONObject("attributes") ?: JSONObject()
-            HaEntity(
-                entityId = id,
-                state = o.optString("state"),
-                name = a.optString("friendly_name").ifEmpty { id.substringAfter('.') },
-                unit = a.optString("unit_of_measurement"),
-                deviceClass = a.optString("device_class"),
-                lastChangedMillis = parseIsoMillis(o.opt("last_changed") as? String),
-            )
+            parseEntityObject(o)
         }
     } catch (e: Exception) {
         emptyList()

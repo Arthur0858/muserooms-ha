@@ -25,7 +25,8 @@ Licensed under the MIT License (see [LICENSE](LICENSE)); the upstream copyright 
   Buttons whose entity is `on`, `open`, `opening`, `playing`, `unlocked`, `cleaning`, or an active
   climate mode (`heat`, `cool`, `heat_cool`, `auto`, `dry`, `fan_only`) are highlighted, refreshed
   when the panel opens and after each press. Long-pressing any button shows its details (name, entity
-  ID, current state, `state_entity` if set, and relative last-changed time).
+  ID, current state, `state_entity` if set, and relative last-changed time), with **Refresh** to
+  re-fetch that entity immediately and **Copy id** to copy its entity ID(s) to the clipboard.
 - **Live status strip**: appliance states and temperature / humidity sensors next to the pill and in
   the panel. Raw states can be renamed (`state_labels`), idle appliances can be hidden, and
   temperature + humidity sensors of the same room are merged into one chip such as
@@ -34,8 +35,10 @@ Licensed under the MIT License (see [LICENSE](LICENSE)); the upstream copyright 
   `files/ha/dashboard.json` inside the app's private storage, so changing them needs no rebuild.
   If the file is missing or invalid, the panel simply shows no buttons.
 - **Voice feedback**: an optional spoken confirmation after each press, using the system language.
-- **Settings**: HA URL, long-lived access token (masked), a **Test** button that checks the
-  connection and shows the entity count, voice feedback on/off, and a dashboard reload.
+- **Settings**: a guided **Setup wizard** (URL → token → connection test → button picker →
+  health-check checklist, also offered automatically on first panel open when setup is incomplete),
+  HA URL, long-lived access token (masked), a **Test** button that checks the connection and shows
+  the entity count, voice feedback on/off, and a dashboard reload.
 - **Day/night standby rooms**: the standby background is the MuseRooms scene. A day scene and a
   night scene can be set through the upstream scene feature (`display.set_scene`, see
   [docs/rooms.md](docs/rooms.md)); the night version is shown at night.
@@ -206,14 +209,14 @@ MuseRooms HA 是 [muserooms/android](https://github.com/muserooms/android) 的�
   - `vacuum.*` → 依目前狀態自動切換 `return_to_base`（`cleaning` 時）或 `start`，也可明確指定 `start`、`return_to_base`（或 `dock`）、`pause`、`stop`
   - `climate.*` → 依目前狀態自動切換 `turn_on`（`off` 時）或 `turn_off`，也可明確指定 `turn_on` / `turn_off`
 
-  實體狀態為 `on`、`open`、`opening`、`playing`、`unlocked`、`cleaning` 或空調啟用模式（`heat`、`cool`、`heat_cool`、`auto`、`dry`、`fan_only`）的按鈕會以亮色標示；開啟面板與每次按下後都會更新。長按任一按鈕可查看詳細資訊（名稱、實體 ID、目前狀態、若有 `state_entity` 一併顯示，以及最後變更時間）。
+  實體狀態為 `on`、`open`、`opening`、`playing`、`unlocked`、`cleaning` 或空調啟用模式（`heat`、`cool`、`heat_cool`、`auto`、`dry`、`fan_only`）的按鈕會以亮色標示；開啟面板與每次按下後都會更新。長按任一按鈕可查看詳細資訊（名稱、實體 ID、目前狀態、若有 `state_entity` 一併顯示，以及最後變更時間），並支援「重新整理」即時單筆重抓狀態與「複製 id」將實體 ID 複製到剪貼簿。
 - **即時狀態列**：在按鈕旁與面板上方顯示家電狀態與溫濕度。可用 `state_labels` 把原始狀態換成中文，
   待機中的家電可隱藏，同一房間的溫度與濕度會合併成「客廳 24.5°C 58%」這樣的一格；名稱含
   `battery`、`cpu`、`電池` 等字樣的感測器會略過。
 - **JSON 面板設定檔**：按鈕、家電與狀態規則放在 App 私有儲存空間的 `files/ha/dashboard.json`，
   修改後不必重新編譯。檔案不存在或格式錯誤時，面板不會顯示按鈕。
 - **語音回饋**：按下成功後可選擇用語音確認，語言跟隨系統。
-- **設定頁**：HA 網址、長期存取權杖（遮蔽顯示）、「測試」連線並顯示實體數量、語音回饋開關、重新載入面板設定。
+- **設定頁**：內建免 ADB 的「設定精靈」（依序引導網址 → 權杖 → 連線測試 → 挑選按鈕 → 設定健康檢查，首次開啟未完成設定的面板時也會主動提示）、HA 網址、長期存取權杖（遮蔽顯示）、「測試」連線並顯示實體數量、語音回饋開關、重新載入面板設定。
 - **日／夜待機房間**：待機背景就是 MuseRooms 的場景，可用上游場景功能（`display.set_scene`，見
   [docs/rooms.md](docs/rooms.md)）分別設定白天與夜間場景，夜間會顯示夜間版本。
 

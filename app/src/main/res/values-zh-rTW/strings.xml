@@ -76,4 +76,23 @@
     <string name="ha_sensor_offline">離線</string>
     <string name="ha_confirm_run">確定要執行「%1$s」？</string>
     <string name="ha_confirm_ok">確定</string>
+    <string name="ha_settings_wizard">設定精靈</string>
+    <string name="ha_wizard_start">開始設定精靈</string>
+    <string name="ha_wizard_later">稍後</string>
+    <string name="ha_wizard_skip">略過精靈</string>
+    <string name="ha_wizard_next">下一步</string>
+    <string name="ha_wizard_fix">前往修正</string>
+    <string name="ha_wizard_offer_title">Home Assistant 初次設定</string>
+    <string name="ha_wizard_offer_message">尚未完成 Home Assistant 設定，要開始設定精靈嗎？</string>
+    <string name="ha_wizard_step_url">設定精靈 (1/4)：HA 網址</string>
+    <string name="ha_wizard_step_token">設定精靈 (2/4)：存取權杖</string>
+    <string name="ha_wizard_step_test">設定精靈 (3/4)：連線測試</string>
+    <string name="ha_wizard_done_title">設定健康檢查</string>
+    <string name="ha_wizard_check_url">已設定自訂 HA 網址</string>
+    <string name="ha_wizard_check_token">已設定存取權杖</string>
+    <string name="ha_wizard_check_connection">連線測試通過</string>
+    <string name="ha_wizard_check_buttons">已設定面板按鈕</string>
+    <string name="ha_details_refresh">重新整理</string>
+    <string name="ha_details_copy_id">複製 id</string>
+    <string name="ha_details_copied">已複製實體 id</string>
 </resources>

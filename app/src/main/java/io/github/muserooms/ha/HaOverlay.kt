@@ -2,6 +2,9 @@ package io.github.muserooms.ha
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.Typeface
@@ -21,6 +24,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import io.github.muserooms.R
 import io.github.muserooms.service.MuseRoomsRuntime
 import io.github.muserooms.service.ScreenStage
@@ -109,6 +113,7 @@ class HaOverlay(private val activity: Activity) {
     private var shiftStep = 0
     private var lastShiftMinute = -1L
     private var lastAppliedBrightness: Float = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+    private var wizardOffered = false
 
     init {
         dashboard = HaDashboardConfig.load(activity)
@@ -391,6 +396,19 @@ class HaOverlay(private val activity: Activity) {
             else -> activity.getString(R.string.ha_loading)
         }
         if (lastErrorText.isNotEmpty() && lastErrorTransient) startCountdown()
+        if (!wizardOffered && HaSetupWizard.shouldOffer(config.hasToken, dashboard.buttons.size, config.setupWizardDismissed)) {
+            wizardOffered = true
+            if (!activity.isFinishing && !activity.isDestroyed) {
+                AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(R.string.ha_wizard_offer_title)
+                    .setMessage(R.string.ha_wizard_offer_message)
+                    .setPositiveButton(R.string.ha_wizard_start) { _, _ ->
+                        HaSettingsDialogs.startSetupWizard(activity) { reloadDashboard(force = true) }
+                    }
+                    .setNegativeButton(R.string.ha_wizard_later, null)
+                    .show()
+            }
+        }
         refreshStatus()
         armAutoClose()
         updatePolling()
@@ -559,13 +577,63 @@ class HaOverlay(private val activity: Activity) {
     }
 
     private fun showButtonDetails(b: HaButton) {
+        if (activity.isFinishing || activity.isDestroyed) return
         armAutoClose()
         val details = HaButtonDetails.format(b, lastStates, System.currentTimeMillis(), isZhLocale())
         AlertDialog.Builder(activity)
             .setTitle(b.label)
             .setMessage(details)
             .setPositiveButton(android.R.string.ok, null)
+            .setNeutralButton(R.string.ha_details_refresh) { _, _ -> refreshButtonDetails(b) }
+            .setNegativeButton(R.string.ha_details_copy_id) { _, _ -> copyButtonEntityIds(b) }
             .show()
+    }
+
+    private fun copyButtonEntityIds(b: HaButton) {
+        val text = HaButtonDetails.copyText(b)
+        if (text.isEmpty()) return
+        val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("entity_id", text))
+            Toast.makeText(activity, R.string.ha_details_copied, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun refreshButtonDetails(b: HaButton) {
+        armAutoClose()
+        if (!config.hasToken) {
+            Toast.makeText(activity, R.string.ha_test_no_token, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val ids = HaButtonDetails.entityIdsFor(b)
+        if (ids.isEmpty()) return
+        val base = config.url
+        val token = config.token
+        io.execute {
+            val updated = LinkedHashMap<String, HaEntity>()
+            var firstError: HaResult? = null
+            for (id in ids) {
+                val res = HaApi.getEntityState(base, token, id)
+                if (res.ok) {
+                    HaApi.parseEntity(res.body)?.let { updated[it.entityId] = it }
+                } else if (firstError == null) {
+                    firstError = res
+                }
+            }
+            main.post {
+                if (activity.isFinishing || activity.isDestroyed) return@post
+                if (updated.isNotEmpty()) {
+                    lastStates = lastStates + updated
+                    applyButtonStates()
+                }
+                if (firstError != null) {
+                    Toast.makeText(activity, HaTexts.message(activity, firstError), Toast.LENGTH_LONG).show()
+                }
+                if (firstError == null || updated.isNotEmpty()) {
+                    showButtonDetails(b)
+                }
+            }
+        }
     }
 
     /** Speaks "[label][finished]" for appliances that just finished (see [HaApplianceAlertTracker]). */

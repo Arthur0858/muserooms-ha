@@ -3856,6 +3856,9 @@ new MutationObserver(sweep).observe(document,{childList:true,subtree:true});
         // Local Home Assistant (URL, long-lived token, voice feedback, connection test, dashboard file).
         section(getString(R.string.ha_settings_section), R.drawable.ic_gear)
         val haConfig = io.github.muserooms.ha.HaConfig(this@MainActivity)
+        row(getString(R.string.ha_settings_wizard)).option(getString(R.string.ha_wizard_start)) {
+            io.github.muserooms.ha.HaSettingsDialogs.startSetupWizard(this@MainActivity) { haSettingsRefresh?.invoke() }
+        }
         val haUrlRow = row(getString(R.string.ha_settings_url))
         val haUrlStatus = haUrlRow.status()
         haUrlRow.option(getString(R.string.settings_action_change)) {

@@ -8,6 +8,10 @@ All notable changes to this fork are recorded here. The format follows
 
 ## [Unreleased]
 
+- Added an in-app Home Assistant first-time setup wizard (URL → token → connection test → button
+  picker → health-check checklist) offered on first panel open and accessible from Settings.
+- Added Refresh (single-entity state fetch) and Copy id actions to the long-press HA button details
+  dialog.
 - A ringing iPhone wakes the screen from rest. The card with the caller was there, but hidden on the dimmed
   screen. When the ringing stops and nobody touched the screen, it goes back to rest.
 

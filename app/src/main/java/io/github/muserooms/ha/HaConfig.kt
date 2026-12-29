@@ -30,6 +30,12 @@ class HaConfig(private val prefs: SharedPreferences) {
             prefs.edit().putBoolean(KEY_TTS, value).apply()
         }
 
+    var setupWizardDismissed: Boolean
+        get() = prefs.getBoolean(KEY_WIZARD_DISMISSED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_WIZARD_DISMISSED, value).apply()
+        }
+
     val hasToken: Boolean get() = token.isNotEmpty()
 
     fun registerListener(l: SharedPreferences.OnSharedPreferenceChangeListener) =
@@ -49,6 +55,7 @@ class HaConfig(private val prefs: SharedPreferences) {
         const val KEY_URL = "ha_url"
         const val KEY_TOKEN = "ha_token"
         const val KEY_TTS = "ha_tts_enabled"
+        const val KEY_WIZARD_DISMISSED = "ha_wizard_dismissed"
         const val DEFAULT_URL = "http://homeassistant.local:8123"
 
         /** Trims, adds http:// when no scheme is given, drops trailing slashes. Null when unusable. */

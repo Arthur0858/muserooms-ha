@@ -57,6 +57,33 @@ object HaSettingsDialogs {
             .show()
     }
 
+    private data class TestOutcome(val ok: Boolean, val code: Int, val message: String)
+
+    private fun runConnectionTest(activity: Activity, base: String, token: String): TestOutcome {
+        val api = HaApi.checkApi(base, token)
+        if (!api.ok) {
+            return TestOutcome(
+                ok = false,
+                code = api.code,
+                message = activity.getString(R.string.ha_test_failed, HaTexts.message(activity, api)),
+            )
+        }
+        val states = HaApi.getStates(base, token)
+        return if (states.ok) {
+            TestOutcome(
+                ok = true,
+                code = states.code,
+                message = activity.getString(R.string.ha_test_ok, HaApi.parseStates(states.body).size),
+            )
+        } else {
+            TestOutcome(
+                ok = false,
+                code = states.code,
+                message = activity.getString(R.string.ha_test_failed, HaTexts.message(activity, states)),
+            )
+        }
+    }
+
     /**
      * Checks the saved URL and token against HA on a background thread: GET /api/ for the login,
      * then GET /api/states for the entity count. [onResult] runs on the main thread with the text
@@ -74,20 +101,186 @@ object HaSettingsDialogs {
         val token = config.token
         onResult(activity.getString(R.string.ha_test_running))
         io.execute {
-            val api = HaApi.checkApi(base, token)
-            val msg = if (!api.ok) {
-                activity.getString(R.string.ha_test_failed, HaTexts.message(activity, api))
-            } else {
-                val states = HaApi.getStates(base, token)
-                if (states.ok) activity.getString(R.string.ha_test_ok, HaApi.parseStates(states.body).size)
-                else activity.getString(R.string.ha_test_failed, HaTexts.message(activity, states))
-            }
+            val outcome = runConnectionTest(activity, base, token)
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
-                onResult(msg)
+                Toast.makeText(activity, outcome.message, Toast.LENGTH_LONG).show()
+                onResult(outcome.message)
             }
         }
+    }
+
+    /**
+     * Guided first-time setup wizard (URL -> token -> connection test -> button picker -> checklist).
+     * Every step offers "Skip" to mark [HaConfig.setupWizardDismissed] and exit.
+     */
+    fun startSetupWizard(activity: Activity, onDone: () -> Unit) {
+        runWizardStep(activity, HaSetupStep.URL, lastTestOk = null, onDone = onDone)
+    }
+
+    private fun dismissWizard(activity: Activity, onDone: () -> Unit) {
+        HaConfig(activity).setupWizardDismissed = true
+        onDone()
+    }
+
+    private fun runWizardStep(
+        activity: Activity,
+        step: HaSetupStep,
+        lastTestOk: Boolean?,
+        onDone: () -> Unit,
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val config = HaConfig(activity)
+        when (step) {
+            HaSetupStep.URL -> {
+                val input = EditText(activity).apply {
+                    setText(config.url)
+                    setSelection(text.length)
+                    setSingleLine(true)
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                    hint = HaConfig.DEFAULT_URL
+                }
+                AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(R.string.ha_wizard_step_url)
+                    .setView(wrap(activity, input))
+                    .setPositiveButton(R.string.ha_wizard_next) { _, _ ->
+                        val n = HaConfig.normalizeUrl(input.text.toString())
+                        if (n == null) {
+                            Toast.makeText(activity, R.string.ha_url_invalid, Toast.LENGTH_SHORT).show()
+                            runWizardStep(activity, HaSetupStep.URL, lastTestOk, onDone)
+                        } else {
+                            config.url = n
+                            runWizardStep(activity, HaSetupWizard.next(HaSetupStep.URL), lastTestOk, onDone)
+                        }
+                    }
+                    .setNeutralButton(R.string.ha_wizard_skip) { _, _ -> dismissWizard(activity, onDone) }
+                    .setNegativeButton(R.string.ha_cancel) { _, _ -> onDone() }
+                    .show()
+            }
+            HaSetupStep.TOKEN -> {
+                val input = EditText(activity).apply {
+                    hint = activity.getString(
+                        if (config.hasToken) R.string.ha_token_hint_replace else R.string.ha_token_hint_paste,
+                    )
+                    setSingleLine(true)
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
+                        InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_DONE or
+                        EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                }
+                AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(R.string.ha_wizard_step_token)
+                    .setView(wrap(activity, input))
+                    .setPositiveButton(R.string.ha_wizard_next) { _, _ ->
+                        val t = input.text.toString().trim()
+                        if (t.isNotEmpty()) config.token = t
+                        if (!config.hasToken) {
+                            Toast.makeText(activity, R.string.ha_test_no_token, Toast.LENGTH_SHORT).show()
+                            runWizardStep(activity, HaSetupStep.TOKEN, lastTestOk, onDone)
+                        } else {
+                            runWizardStep(activity, HaSetupWizard.next(HaSetupStep.TOKEN), lastTestOk, onDone)
+                        }
+                    }
+                    .setNeutralButton(R.string.ha_wizard_skip) { _, _ -> dismissWizard(activity, onDone) }
+                    .setNegativeButton(R.string.ha_cancel) { _, _ -> onDone() }
+                    .show()
+            }
+            HaSetupStep.TEST -> {
+                if (!config.hasToken) {
+                    val back = HaSetupWizard.next(HaSetupStep.TEST, testOk = false, testHttpCode = 401)
+                    runWizardStep(activity, back, false, onDone)
+                    return
+                }
+                val base = config.url
+                val token = config.token
+                Toast.makeText(activity, R.string.ha_test_running, Toast.LENGTH_SHORT).show()
+                io.execute {
+                    val outcome = runConnectionTest(activity, base, token)
+                    activity.runOnUiThread {
+                        if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                        val nextStep = HaSetupWizard.next(HaSetupStep.TEST, outcome.ok, outcome.code)
+                        val positiveLabel = if (outcome.ok) R.string.ha_wizard_next else R.string.ha_wizard_fix
+                        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                            .setTitle(R.string.ha_wizard_step_test)
+                            .setMessage(outcome.message)
+                            .setPositiveButton(positiveLabel) { _, _ ->
+                                runWizardStep(activity, nextStep, outcome.ok, onDone)
+                            }
+                            .setNeutralButton(R.string.ha_wizard_skip) { _, _ -> dismissWizard(activity, onDone) }
+                            .setNegativeButton(R.string.ha_cancel) { _, _ -> onDone() }
+                            .show()
+                    }
+                }
+            }
+            HaSetupStep.BUTTONS -> {
+                if (!config.hasToken) {
+                    runWizardStep(activity, HaSetupWizard.next(HaSetupStep.BUTTONS), lastTestOk, onDone)
+                    return
+                }
+                val base = config.url
+                val token = config.token
+                Toast.makeText(activity, R.string.ha_picker_loading, Toast.LENGTH_SHORT).show()
+                io.execute {
+                    val res = HaApi.fetchStates(base, token)
+                    activity.runOnUiThread {
+                        if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                        if (!res.ok) {
+                            Toast.makeText(
+                                activity,
+                                activity.getString(R.string.ha_test_failed, HaTexts.message(activity, res)),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            runWizardStep(activity, HaSetupWizard.next(HaSetupStep.BUTTONS), lastTestOk, onDone)
+                            return@runOnUiThread
+                        }
+                        val current = HaDashboardConfig.load(activity)
+                        val choices = HaButtonPicker.choices(HaApi.parseStates(res.body), current.buttons)
+                        if (choices.isEmpty()) {
+                            Toast.makeText(activity, R.string.ha_picker_empty, Toast.LENGTH_LONG).show()
+                            runWizardStep(activity, HaSetupWizard.next(HaSetupStep.BUTTONS), lastTestOk, onDone)
+                            return@runOnUiThread
+                        }
+                        showPicker(
+                            activity = activity,
+                            current = current,
+                            choices = choices,
+                            onSaved = {
+                                runWizardStep(activity, HaSetupWizard.next(HaSetupStep.BUTTONS), lastTestOk, onDone)
+                            },
+                            onSkip = { dismissWizard(activity, onDone) },
+                            onCancel = onDone,
+                        )
+                    }
+                }
+            }
+            HaSetupStep.DONE -> {
+                val dash = HaDashboardConfig.load(activity)
+                val items = HaSetupWizard.checklist(
+                    urlIsDefault = config.url == HaConfig.DEFAULT_URL,
+                    hasToken = config.hasToken,
+                    lastTestOk = lastTestOk,
+                    buttonCount = dash.buttons.size,
+                )
+                val summary = items.joinToString("\n") { item ->
+                    val mark = if (item.ok) "✓ " else "✗ "
+                    mark + wizardCheckLabel(activity, item.key)
+                }
+                AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(R.string.ha_wizard_done_title)
+                    .setMessage(summary)
+                    .setPositiveButton(android.R.string.ok) { _, _ -> onDone() }
+                    .setNeutralButton(R.string.ha_wizard_skip) { _, _ -> dismissWizard(activity, onDone) }
+                    .show()
+            }
+        }
+    }
+
+    private fun wizardCheckLabel(activity: Activity, key: String): String = when (key) {
+        "url" -> activity.getString(R.string.ha_wizard_check_url)
+        "token" -> activity.getString(R.string.ha_wizard_check_token)
+        "connection" -> activity.getString(R.string.ha_wizard_check_connection)
+        "buttons" -> activity.getString(R.string.ha_wizard_check_buttons)
+        else -> key
     }
 
     /**
@@ -130,10 +323,12 @@ object HaSettingsDialogs {
         current: HaDashboardConfig,
         choices: List<HaButtonPicker.Choice>,
         onSaved: () -> Unit,
+        onSkip: (() -> Unit)? = null,
+        onCancel: (() -> Unit)? = null,
     ) {
         val checked = BooleanArray(choices.size) { choices[it].checked }
         val items = choices.map { it.name + "  (" + it.entityId + ")" }.toTypedArray()
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val builder = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(R.string.ha_picker_title)
             .setMultiChoiceItems(items, checked) { _, which, isChecked -> checked[which] = isChecked }
             .setPositiveButton(R.string.ha_save) { _, _ ->
@@ -155,8 +350,11 @@ object HaSettingsDialogs {
                     }
                 }
             }
-            .setNegativeButton(R.string.ha_cancel, null)
-            .show()
+            .setNegativeButton(R.string.ha_cancel) { _, _ -> onCancel?.invoke() }
+        if (onSkip != null) {
+            builder.setNeutralButton(R.string.ha_wizard_skip) { _, _ -> onSkip() }
+        }
+        builder.show()
     }
 
     const val REQ_EXPORT_DASHBOARD = 0x4841
