@@ -7,9 +7,9 @@ androidGradlePlugin = "9.5.3"
 museGadget = "v0.8.2"
 coroutines = "1.11.0"
 junit = "4.13.2"
-json = "20240303"
+json = "20261213"
 webkit = "1.18.0"
-robolectric = "4.16.1"
+robolectric = "4.18.1"
 
 [libraries]
 muse-gadget-mediartc = { module = "com.github.muserooms.muse-gadget-android:media-rtc", version.ref = "museGadget" }
