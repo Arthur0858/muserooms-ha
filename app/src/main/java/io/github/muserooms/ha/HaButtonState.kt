@@ -8,11 +8,23 @@ package io.github.muserooms.ha
  */
 object HaButtonState {
     private val EXTRA_ACTIVE_STATES = setOf("playing", "home")
+    private val CLIMATE_INACTIVE_STATES = setOf("", "off", "unavailable", "unknown")
 
-    /** True when [state] represents an active/on state (on, open, opening, playing, home). */
+    /** True when [state] represents an active/on state. */
     fun isActiveState(state: String?): Boolean {
         val s = state?.trim()?.lowercase() ?: return false
         return HaApi.isActiveState(s) || s in EXTRA_ACTIVE_STATES
+    }
+
+    /** Domain-aware active state check (climate.* is active for any state other than off/unavailable/unknown). */
+    fun isActiveState(entityId: String, state: String?): Boolean {
+        val s = state?.trim()?.lowercase() ?: return false
+        val domain = entityId.substringBefore('.', "").lowercase()
+        return when (domain) {
+            "climate" -> s !in CLIMATE_INACTIVE_STATES
+            "vacuum" -> s == "cleaning"
+            else -> isActiveState(s)
+        }
     }
 
     /** Entity ID whose state drives highlight for [button]. */
@@ -23,9 +35,9 @@ object HaButtonState {
     fun isActive(button: HaButton, statesById: Map<String, HaEntity>): Boolean {
         val override = button.stateEntity.trim()
         if (override.isNotEmpty()) {
-            return isActiveState(statesById[override]?.state)
+            return isActiveState(override, statesById[override]?.state)
         }
-        return HaApi.isToggleable(button.entityId) && isActiveState(statesById[button.entityId]?.state)
+        return HaApi.isToggleable(button.entityId) && isActiveState(button.entityId, statesById[button.entityId]?.state)
     }
 
     /**

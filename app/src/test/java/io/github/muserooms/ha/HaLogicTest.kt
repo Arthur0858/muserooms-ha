@@ -146,7 +146,7 @@ class HaServiceRoutingTest {
 
     @Test fun rejectsUnsupported() {
         assertNull(path("sensor.temperature"))
-        assertNull(path("climate.ac"))
+        assertNull(path("camera.front"))
         assertNull(path("nodomain"))
         assertNull(path("light.x", "open"))
         assertNull(path("script.x", "toggle"))

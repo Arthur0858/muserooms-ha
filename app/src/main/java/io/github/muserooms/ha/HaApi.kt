@@ -39,7 +39,7 @@ object HaApi {
     const val MSG_PROTOCOL = "protocol"
 
     val TOGGLE_DOMAINS = setOf("switch", "light", "input_boolean", "fan")
-    val SUPPORTED_DOMAINS = TOGGLE_DOMAINS + setOf("script", "scene", "cover", "media_player", "lock")
+    val SUPPORTED_DOMAINS = TOGGLE_DOMAINS + setOf("script", "scene", "cover", "media_player", "lock", "vacuum", "climate")
 
     fun scriptTurnOnUrl(base: String) = base.trimEnd('/') + "/api/services/script/turn_on"
     fun statesUrl(base: String) = base.trimEnd('/') + "/api/states"
@@ -90,6 +90,28 @@ object HaApi {
                 "unlock" -> HaServiceCall("lock", "unlock")
                 else -> null
             }
+            "vacuum" -> when (a) {
+                "auto", "toggle" -> if (currentState?.trim()?.lowercase() == "cleaning") {
+                    HaServiceCall("vacuum", "return_to_base")
+                } else {
+                    HaServiceCall("vacuum", "start")
+                }
+                "start" -> HaServiceCall("vacuum", "start")
+                "return_to_base", "dock" -> HaServiceCall("vacuum", "return_to_base")
+                "pause" -> HaServiceCall("vacuum", "pause")
+                "stop" -> HaServiceCall("vacuum", "stop")
+                else -> null
+            }
+            "climate" -> when (a) {
+                "auto", "toggle" -> if (currentState?.trim()?.lowercase() == "off") {
+                    HaServiceCall("climate", "turn_on")
+                } else {
+                    HaServiceCall("climate", "turn_off")
+                }
+                "turn_on" -> HaServiceCall("climate", "turn_on")
+                "turn_off" -> HaServiceCall("climate", "turn_off")
+                else -> null
+            }
             else -> null
         }
     }
@@ -97,12 +119,16 @@ object HaApi {
     /** True when pressing the button flips a state (so the spoken_off text and highlight apply). */
     fun isToggleable(entityId: String): Boolean {
         val d = entityId.substringBefore('.', "").lowercase()
-        return d in TOGGLE_DOMAINS || d == "cover" || d == "media_player" || d == "lock"
+        return d in TOGGLE_DOMAINS || d == "cover" || d == "media_player" || d == "lock" || d == "vacuum" || d == "climate"
     }
 
-    /** Active = on / open / opening / playing / unlocked (highlighted in the panel). */
+    /** Active = on / open / opening / playing / unlocked / cleaning / active climate modes (highlighted in the panel). */
     fun isActiveState(state: String?): Boolean =
-        state?.trim()?.lowercase() in setOf("on", "open", "opening", "playing", "unlocked")
+        state?.trim()?.lowercase() in setOf(
+            "on", "open", "opening", "playing", "unlocked",
+            "cleaning",
+            "heat", "cool", "heat_cool", "auto", "dry", "fan_only",
+        )
 
     fun turnOnScript(base: String, token: String, entityId: String): HaResult =
         request("POST", scriptTurnOnUrl(base), token, scriptBody(entityId))

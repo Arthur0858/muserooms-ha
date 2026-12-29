@@ -17,6 +17,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -107,6 +108,7 @@ class HaOverlay(private val activity: Activity) {
     private var guardInFlight = false
     private var shiftStep = 0
     private var lastShiftMinute = -1L
+    private var lastAppliedBrightness: Float = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 
     init {
         dashboard = HaDashboardConfig.load(activity)
@@ -181,6 +183,7 @@ class HaOverlay(private val activity: Activity) {
         applyBurnInShift()
         buildButtons()
         applyButtonStates()
+        updateCornerVisibility()
         if (panelOpen && dashboard.buttons.isEmpty()) statusBar.text = activity.getString(R.string.ha_no_buttons)
         if (config.hasToken) refreshStatus()
     }
@@ -336,10 +339,42 @@ class HaOverlay(private val activity: Activity) {
         updatePolling()
     }
 
+    private fun applyNightMode(): HaNightState {
+        val now = java.time.LocalTime.now()
+        val resolved = HaNightMode.resolve(dashboard.nightMode, dashboard.quietHours, now.hour * 60 + now.minute)
+        val effective = if (panelOpen) {
+            HaNightState(active = false, stripAlpha = 1f, stripVisible = true, windowBrightness = null)
+        } else {
+            resolved
+        }
+        if (corner.alpha != effective.stripAlpha) {
+            corner.alpha = effective.stripAlpha
+        }
+        val targetBrightness = if (effective.active && effective.windowBrightness != null) {
+            effective.windowBrightness
+        } else {
+            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+        applyWindowBrightness(targetBrightness)
+        return effective
+    }
+
+    private fun applyWindowBrightness(target: Float) {
+        if (target == lastAppliedBrightness) return
+        lastAppliedBrightness = target
+        val win = activity.window ?: return
+        val lp = win.attributes
+        if (lp.screenBrightness != target) {
+            lp.screenBrightness = target
+            win.attributes = lp
+        }
+    }
+
     private fun updateCornerVisibility() {
         val st = runCatching { MuseRoomsRuntime.state.value }.getOrNull()
         val standby = st == null || st.effectiveStage == ScreenStage.STANDBY
-        corner.visibility = if (standby && !panelOpen && !covered) View.VISIBLE else View.GONE
+        val night = applyNightMode()
+        corner.visibility = if (standby && !panelOpen && !covered && night.stripVisible) View.VISIBLE else View.GONE
     }
 
     fun openPanel() {
@@ -347,6 +382,7 @@ class HaOverlay(private val activity: Activity) {
         panel.visibility = View.VISIBLE
         panel.bringToFront()
         corner.visibility = View.GONE
+        applyNightMode()
         dashboard.buttons.forEachIndexed { i, b -> buttons.getOrNull(i)?.let { it.text = b.label; it.alpha = 1f; it.isEnabled = true } }
         statusBar.text = when {
             !config.hasToken -> activity.getString(R.string.ha_no_token_hint)
@@ -435,6 +471,7 @@ class HaOverlay(private val activity: Activity) {
                 chip.visibility = if (displayLine.isEmpty()) View.GONE else View.VISIBLE
                 announceFinished(states, cfg)
                 applyBurnInShift()
+                updateCornerVisibility()
                 runBatteryGuard(base, token, cfg, lastStates)
                 after?.invoke()
             }
@@ -597,9 +634,9 @@ class HaOverlay(private val activity: Activity) {
     /** Says [HaButton.spoken], or [HaButton.spokenOff] when a toggle ended up off / closed. */
     private fun speakResult(b: HaButton, before: String?) {
         val turnedOff = when (b.action) {
-            "turn_off", "close", "lock" -> true
-            "turn_on", "open", "unlock" -> false
-            else -> HaApi.isToggleable(b.entityId) && HaApi.isActiveState(before)
+            "turn_off", "close", "lock", "return_to_base", "dock", "pause", "stop" -> true
+            "turn_on", "open", "unlock", "start" -> false
+            else -> HaApi.isToggleable(b.entityId) && HaButtonState.isActiveState(b.entityId, before)
         }
         val said = if (turnedOff && b.spokenOff.isNotBlank()) b.spokenOff else b.spoken
         if (said.isBlank()) return

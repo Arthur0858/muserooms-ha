@@ -50,6 +50,7 @@ object HaConfigTransfer {
         "announce_states",
         "quiet_hours",
         "battery_guard",
+        "night_mode",
         "room_order",
         "room_aliases",
         "climate_sensors",
@@ -152,6 +153,20 @@ object HaConfigTransfer {
             bgObj.put("high", bg.high)
             if (bg.announce) bgObj.put("announce", true) else bgObj.remove("announce")
             root.put("battery_guard", bgObj)
+        }
+        val nm = config.nightMode
+        if (nm != HaNightModeConfig()) {
+            val nmObj = JSONObject().apply {
+                put("enabled", nm.enabled)
+                put("dim_alpha", Math.round(nm.dimAlpha * 1000.0) / 1000.0)
+                put("hide_ha_strip", nm.hideHaStrip)
+                if (nm.brightness != null) {
+                    put("brightness", Math.round(nm.brightness * 1000.0) / 1000.0)
+                }
+            }
+            root.put("night_mode", nmObj)
+        } else {
+            root.remove("night_mode")
         }
         stripSecrets(root)
         return root
@@ -283,6 +298,25 @@ object HaConfigTransfer {
             }
             if (bg.has("announce") && bg.opt("announce") !is Boolean) {
                 return "battery_guard.announce must be a boolean"
+            }
+        }
+        if (root.has("night_mode")) {
+            val nm = root.optJSONObject("night_mode") ?: return "night_mode must be an object"
+            if (nm.has("enabled") && nm.opt("enabled") !is Boolean) {
+                return "night_mode.enabled must be a boolean"
+            }
+            if (nm.has("hide_ha_strip") && nm.opt("hide_ha_strip") !is Boolean) {
+                return "night_mode.hide_ha_strip must be a boolean"
+            }
+            if (nm.has("dim_alpha")) {
+                val n = nm.opt("dim_alpha") as? Number ?: return "night_mode.dim_alpha must be a number"
+                val d = n.toDouble()
+                if (d.isNaN() || d < 0.0 || d > 1.0) return "night_mode.dim_alpha must be between 0 and 1"
+            }
+            if (nm.has("brightness") && !nm.isNull("brightness")) {
+                val n = nm.opt("brightness") as? Number ?: return "night_mode.brightness must be a number"
+                val d = n.toDouble()
+                if (d.isNaN() || d < 0.0 || d > 1.0) return "night_mode.brightness must be between 0 and 1"
             }
         }
         if (root.has("room_order")) {

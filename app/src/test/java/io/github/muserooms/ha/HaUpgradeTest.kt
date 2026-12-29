@@ -209,8 +209,8 @@ class HaButtonPickerTest {
 
     @Test fun listsControllableDomainsSortedAndPrechecks() {
         val c = HaButtonPicker.choices(states, current)
-        assertFalse(c.any { it.entityId.startsWith("sensor.") || it.entityId.startsWith("climate.") })
-        assertEquals(listOf("light", "light", "switch", "switch", "cover", "scene", "script"), c.map { it.domain })
+        assertFalse(c.any { it.entityId.startsWith("sensor.") })
+        assertEquals(listOf("light", "light", "switch", "switch", "cover", "climate", "scene", "script"), c.map { it.domain })
         assertEquals(listOf("Desk lamp", "Living room lamp"), c.filter { it.domain == "light" }.map { it.name })
         assertTrue(c.first { it.entityId == "light.living_room" }.checked)
         assertTrue(c.first { it.entityId == "switch.removed_plug" }.checked)

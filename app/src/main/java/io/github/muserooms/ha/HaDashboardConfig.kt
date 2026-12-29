@@ -9,7 +9,7 @@ import java.io.File
 data class HaButton(
     val label: String,
     val entityId: String,
-    /** auto | turn_on | turn_off | toggle | open | close | lock | unlock */
+    /** auto | turn_on | turn_off | toggle | open | close | lock | unlock | start | return_to_base | dock | pause | stop */
     val action: String = "auto",
     /** Said on success (or when the entity ends up on / open). */
     val spoken: String = "",
@@ -49,6 +49,8 @@ data class HaDashboardConfig(
     val quietHours: String = "",
     /** Optional charging protection for the device running this screen (disabled by default). */
     val batteryGuard: HaBatteryGuardConfig = HaBatteryGuardConfig(),
+    /** Optional night mode during quiet hours (disabled by default). */
+    val nightMode: HaNightModeConfig = HaNightModeConfig(),
     /** Preferred room display order (matched case-insensitively after trim). */
     val roomOrder: List<String> = emptyList(),
     /** Raw room name (case-insensitive) or entity ID -> display room name. */
@@ -66,7 +68,11 @@ data class HaDashboardConfig(
         const val MIN_CLOCK_SCALE = 0.8f
         const val MAX_CLOCK_SCALE = 1.6f
         val DEFAULT_ANNOUNCE_STATES: Set<String> = linkedSetOf("finished", "complete", "done")
-        private val ACTIONS = setOf("auto", "turn_on", "turn_off", "toggle", "open", "close", "lock", "unlock")
+        private val ACTIONS = setOf(
+            "auto", "turn_on", "turn_off", "toggle",
+            "open", "close", "lock", "unlock",
+            "start", "return_to_base", "dock", "pause", "stop",
+        )
 
         /** Empty, generic configuration used when the file is missing or unreadable. */
         val EMPTY = HaDashboardConfig()
@@ -151,6 +157,7 @@ data class HaDashboardConfig(
                     ?.map { it.lowercase() }?.filter { it.isNotEmpty() }?.toSet() ?: DEFAULT_ANNOUNCE_STATES,
                 quietHours = root.optString("quiet_hours").trim().let { if (HaQuietHours.parse(it) != null) it else "" },
                 batteryGuard = parseBatteryGuard(root.optJSONObject("battery_guard")),
+                nightMode = parseNightMode(root.optJSONObject("night_mode")),
                 roomOrder = roomOrder,
                 roomAliases = roomAliases,
                 climateSensors = climateSensors,
@@ -170,6 +177,32 @@ data class HaDashboardConfig(
                 low = if (sane) low else 35,
                 high = if (sane) high else 80,
                 announce = o.optBoolean("announce", false),
+            )
+        }
+
+        /** Parses the optional "night_mode" object; missing or invalid values give the disabled default. */
+        fun parseNightMode(o: JSONObject?): HaNightModeConfig {
+            if (o == null) return HaNightModeConfig()
+            val enabled = (o.opt("enabled") as? Boolean) ?: false
+            val hideHaStrip = (o.opt("hide_ha_strip") as? Boolean) ?: false
+            val dimAlpha = (o.opt("dim_alpha") as? Number)?.toDouble()
+                ?.takeUnless { it.isNaN() }
+                ?.toFloat()
+                ?.coerceIn(HaNightMode.MIN_DIM_ALPHA, HaNightMode.MAX_DIM_ALPHA)
+                ?: HaNightMode.DEFAULT_DIM_ALPHA
+            val brightness = if (o.has("brightness") && !o.isNull("brightness")) {
+                (o.opt("brightness") as? Number)?.toDouble()
+                    ?.takeUnless { it.isNaN() }
+                    ?.toFloat()
+                    ?.coerceIn(HaNightMode.MIN_BRIGHTNESS, HaNightMode.MAX_BRIGHTNESS)
+            } else {
+                null
+            }
+            return HaNightModeConfig(
+                enabled = enabled,
+                dimAlpha = dimAlpha,
+                hideHaStrip = hideHaStrip,
+                brightness = brightness,
             )
         }
 
@@ -236,6 +269,20 @@ data class HaDashboardConfig(
                 bgObj.put("high", bg.high)
                 if (bg.announce) bgObj.put("announce", true) else bgObj.remove("announce")
                 root.put("battery_guard", bgObj)
+            }
+            val nm = config.nightMode
+            if (nm != HaNightModeConfig()) {
+                val nmObj = JSONObject().apply {
+                    put("enabled", nm.enabled)
+                    put("dim_alpha", Math.round(nm.dimAlpha * 1000.0) / 1000.0)
+                    put("hide_ha_strip", nm.hideHaStrip)
+                    if (nm.brightness != null) {
+                        put("brightness", Math.round(nm.brightness * 1000.0) / 1000.0)
+                    }
+                }
+                root.put("night_mode", nmObj)
+            } else {
+                root.remove("night_mode")
             }
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeText(root.toString(2) + "\n", Charsets.UTF_8)

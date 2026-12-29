@@ -36,6 +36,13 @@
       "confirm": true,
       "spoken": "Front door unlocked",
       "spoken_off": "Front door locked"
+    },
+    {
+      "label": "Robot vacuum",
+      "entity_id": "vacuum.robot",
+      "action": "auto",
+      "spoken": "Robot vacuum started",
+      "spoken_off": "Robot vacuum returning to dock"
     }
   ],
   "appliances": [
@@ -100,5 +107,10 @@
     "low": 35,
     "high": 80,
     "announce": true
+  },
+  "night_mode": {
+    "enabled": false,
+    "dim_alpha": 0.35,
+    "hide_ha_strip": false
   }
 }
